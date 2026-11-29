@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
         bottomNav.setOnItemReselectedListener { }
         if (intent?.getBooleanExtra(EXTRA_OPEN_PLAY, false) == true) bottomNav.selectedItemId = R.id.nav_play
         updateSecure(bottomNav.selectedItemId)
+        showApkHelp(intent)
 
         askPermissions()
         offerFolderMove()
@@ -81,6 +82,12 @@ class MainActivity : AppCompatActivity() {
     private fun updateSecure(tabId: Int) {
         if (tabId == R.id.nav_private) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun showApkHelp(i: Intent?) {
+        val id = i?.getStringExtra(EXTRA_APK_ID) ?: return
+        i.removeExtra(EXTRA_APK_ID)
+        DownloadStore.get(id)?.let { ApkHelp.handle(this, it) }
     }
 
     fun isPrivateTabShown() = ::bottomNav.isInitialized && bottomNav.selectedItemId == R.id.nav_private
@@ -122,6 +129,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_PLAY, false)) bottomNav.selectedItemId = R.id.nav_play
+        showApkHelp(intent)
     }
 
     private fun newFragment(id: Int): Fragment = when (id) {
@@ -175,6 +183,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_OPEN_PLAY = "open_play"
+        /** From the "Download complete" notification of an APK / XAPK: show the install help sheet. */
+        const val EXTRA_APK_ID = "apk_id"
 
         /** Re-uses the same detect → download pop-up as the Share menu. */
         fun openShareFlow(context: android.content.Context, url: String) {

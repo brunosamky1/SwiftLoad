@@ -242,6 +242,7 @@ object ItemActions {
     }
 
     fun open(activity: Activity, item: DownloadItem) {
+        if (ApkHelp.handle(activity, item)) return // APK / XAPK: show where it is, VDM never installs apps itself
         val uri = item.fileUri?.let(Uri::parse) ?: return
         try {
             activity.startActivity(Storage.openIntent(uri, item.mime))

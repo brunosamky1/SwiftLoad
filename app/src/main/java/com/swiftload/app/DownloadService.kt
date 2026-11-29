@@ -238,9 +238,24 @@ class DownloadService : Service() {
                 }
                 finalTitle = item.title
                 mime = item.mime ?: Detector.mimeFromExt(file.extension) ?: "application/octet-stream"
-                if (item.toVault) { saveToVault(id, file, item.title, mime, item.category); return }
-                local = Thumbs.fromFile(this, id, file, item.category) // before publish() moves the file
-                uri = Storage.publish(this, file, finalTitle, mime, item.category)
+                var cat = item.category
+                var saved = file
+                // The REAL type from the first bytes: "uptodown-com.bin" that is an APK becomes "uptodown-com.apk"
+                FileSniffer.sniffFile(file)?.let { kind ->
+                    val fixed = FileSniffer.fixedName(finalTitle, kind)
+                    if (fixed != finalTitle) {
+                        val renamed = java.io.File(dir, Storage.sanitize(fixed))
+                        if (file.renameTo(renamed)) saved = renamed
+                        finalTitle = fixed
+                    }
+                    mime = kind.mime
+                    cat = Detector.categoryOf(kind.mime, finalTitle)
+                    DownloadStore.update(id) { it.copy(title = finalTitle, mime = kind.mime, category = cat) }
+                }
+                finalCat = cat
+                if (item.toVault) { saveToVault(id, saved, finalTitle, mime, cat); return }
+                local = Thumbs.fromFile(this, id, saved, cat) // before publish() moves the file
+                uri = Storage.publish(this, saved, finalTitle, mime, cat)
             } else {
                 var lastNotify = 0L
                 val file = MediaDownloader.download(this, id, item.url, item.mode, dir, pageHeaders(item), item.maxHeight,
@@ -411,8 +426,13 @@ class DownloadService : Service() {
         if (!canNotify()) return
         val item = DownloadStore.get(id) ?: return
         val uri = item.fileUri?.let(Uri::parse) ?: return
+        // Apps (APK / XAPK) open VDM's "how to install" sheet instead of the installer (VDM can't install apps)
+        val tap = if (ApkHelp.isApk(item) || ApkHelp.isXapk(item))
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_APK_ID, id)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        else Storage.openIntent(uri, item.mime)
         val open = PendingIntent.getActivity(
-            this, nid(id), Storage.openIntent(uri, item.mime),
+            this, nid(id), tap,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n = NotificationCompat.Builder(this, CHANNEL_DONE)

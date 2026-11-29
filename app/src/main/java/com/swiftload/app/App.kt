@@ -37,6 +37,8 @@ class App : Application(), ImageLoaderFactory {
         }
         // Old finished downloads without a picture get a local thumbnail.
         appScope.launch(Dispatchers.IO) { runCatching { Thumbs.backfill(this@App) } }
+        // Old downloads saved as ".bin" etc. get their real type and extension (e.g. an APK)
+        appScope.launch(Dispatchers.IO) { runCatching { FileTypeFix.fixExisting(this@App) } }
     }
 
     /**
