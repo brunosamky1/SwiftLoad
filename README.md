@@ -16,8 +16,15 @@ iliyosimbwa (encrypted) na Junk Cleaner ya kweli. Jina kwenye simu: **VDM**.
 - **Play**: gridi ya safu 2, chips All / Videos / Music / Files, player ya video na muziki.
 - **Private**: PIN ya tarakimu 4–6 (+ fingerprint), swali la usalama la kubadilisha PIN, inajifunga app ikifungwa au
   baada ya dakika 1. Mafaili yamesimbwa kwa AES-256-GCM (ufunguo uko kwenye Android Keystore) ndani ya app tu —
-  hayaonekani Gallery wala Files. Move to Private, Download to Private, Import from gallery, Move out, Share,
-  folders, sort, multi-select, Backup / Restore (.zip yenye password). Screenshots zimezuiwa.
+  hayaonekani Gallery wala Files. Screenshots zimezuiwa.
+  - **Kuhamisha kweli**: download za VDM zinahamia moja kwa moja. Picha/video za gallery zinanakiliwa, kusimbwa,
+    kukaguliwa (ukubwa + zinafunguka), kisha asili inafutwa (Android 12+: ruhusa ya "Media management" mara moja;
+    vinginevyo uthibitisho mmoja kwa mafaili yote). **Move out** inarudisha faili kwenye folda yake ya asili.
+  - **Vichupo**: Photos · Videos · Audio · Documents · Other (kila kimoja na idadi). Picha: zoom + swipe;
+    video/sauti: player; PDF: PdfRenderer; mengine: "Open with…".
+  - **Albums**: New album, cover, idadi, Add/Move/Remove, Rename, Delete (ufute mafaili au uyarudishe "All").
+    Taarifa za albums ziko ndani ya index iliyosimbwa tu.
+  - Download to Private, Share, sort, multi-select, Backup / Restore (.zip yenye password, pamoja na albums).
   **Ukiifuta app, mafaili ya Private yanafutika — tumia Backup.**
 - **Matangazo (AdMob)**: banner Home/Play, native ndani ya orodha, interstitial baada ya download (max 1 kila dakika 3),
   app-open baada ya saa 4+, "No ads for 1 hour". Ndani ya Private: banner kwenye skrini ya PIN tu na interstitial moja

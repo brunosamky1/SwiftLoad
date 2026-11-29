@@ -203,6 +203,27 @@
                 android:textSize="20sp" />
         </LinearLayout>
 
+        <!-- Photos | Videos | Audio | Documents | Other, each with a count -->
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/typeTabs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@android:color/transparent"
+            app:tabIndicatorColor="@color/brand"
+            app:tabIndicatorFullWidth="false"
+            app:tabMode="scrollable"
+            app:tabSelectedTextColor="@color/brand"
+            app:tabTextColor="@color/text_secondary" />
+
+        <!-- "All" + album cards (cover, name, count) + "New album" -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/albumStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipToPadding="false"
+            android:paddingHorizontal="10dp"
+            android:paddingTop="8dp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -214,15 +235,15 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="＋ Import from gallery" />
+                android:text="＋ Move from gallery" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnNewFolder"
+                android:id="@+id/btnNewAlbum"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="New folder" />
+                android:text="New album" />
         </LinearLayout>
 
         <FrameLayout
@@ -244,7 +265,7 @@
                 android:layout_gravity="center"
                 android:gravity="center"
                 android:padding="32dp"
-                android:text="Nothing here yet.\n\nImport photos and videos from your gallery, or long-press any download → “Move to Private”."
+                android:text="Nothing here yet.\n\nMove photos and videos from your gallery here, or tap 🔒 on any download."
                 android:textColor="@color/text_secondary"
                 android:textSize="15sp" />
         </FrameLayout>
@@ -295,12 +316,12 @@
                 android:text="Share" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSelFolder"
+                android:id="@+id/btnSelAlbum"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minWidth="0dp"
-                android:text="Folder" />
+                android:text="Album" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnSelDelete"

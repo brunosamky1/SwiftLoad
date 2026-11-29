@@ -3,11 +3,16 @@ package com.swiftload.app
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
@@ -27,11 +32,21 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
- * Viewer inside the Private vault: video / music player (Media3, decrypting while it plays — nothing is
- * written to disk) and photo viewer. FLAG_SECURE: no screenshots, blank in recent apps. No ads here.
+ * Viewer inside the Private vault. FLAG_SECURE (no screenshots, blank in recent apps), no ads.
+ *  - Photos: swipe between photos, pinch / double-tap zoom (decrypted in memory only).
+ *  - Videos / audio: Media3 player decrypting while it plays (nothing written to disk), previous / next.
+ *  - PDF: android.graphics.pdf.PdfRenderer on a temporary decrypted copy that is deleted when the viewer closes.
  */
 @OptIn(UnstableApi::class)
 class VaultViewerActivity : AppCompatActivity() {
@@ -40,19 +55,27 @@ class VaultViewerActivity : AppCompatActivity() {
         private const val EXTRA_IDS = "ids"
         private const val EXTRA_INDEX = "index"
 
+        /** Opens [items][index]; the list is narrowed to what this viewer can show next to it (photos / media / one PDF). */
         fun open(context: Context, items: List<VaultItem>, index: Int) = context.startActivity(
             Intent(context, VaultViewerActivity::class.java)
                 .putStringArrayListExtra(EXTRA_IDS, ArrayList(items.map { it.id }))
                 .putExtra(EXTRA_INDEX, index)
         )
+
+        fun canView(item: VaultItem) = item.isImage || item.isVideo || item.isAudio || item.isPdf
     }
 
     private var player: ExoPlayer? = null
     private lateinit var items: List<VaultItem>
     private var index = 0
     private lateinit var playerView: PlayerView
-    private lateinit var photo: ImageView
+    private lateinit var pager: ViewPager2
+    private lateinit var pdfList: RecyclerView
     private lateinit var title: TextView
+    private var pdfFile: File? = null
+    private var pdfRenderer: PdfRenderer? = null
+    private var pdfPfd: ParcelFileDescriptor? = null
+    private val pdfLock = Mutex()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,22 +83,30 @@ class VaultViewerActivity : AppCompatActivity() {
         if (!VaultLock.unlocked.value) { finish(); return }
         setContentView(R.layout.activity_vault_viewer)
         playerView = findViewById(R.id.playerView)
-        photo = findViewById(R.id.photo)
+        pager = findViewById(R.id.photoPager)
+        pdfList = findViewById(R.id.pdfList)
         title = findViewById(R.id.viewerTitle)
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
-        findViewById<View>(R.id.btnPrev).setOnClickListener { show(index - 1) }
-        findViewById<View>(R.id.btnNext).setOnClickListener { show(index + 1) }
+        findViewById<View>(R.id.btnPrev).setOnClickListener { showMedia(index - 1) }
+        findViewById<View>(R.id.btnNext).setOnClickListener { showMedia(index + 1) }
 
         val all = Vault.items.value.associateBy { it.id }
-        items = intent.getStringArrayListExtra(EXTRA_IDS).orEmpty().mapNotNull { all[it] }
-            .filter { it.isImage || it.isVideo || it.isAudio }
-        if (items.isEmpty()) { finish(); return }
+        val given = intent.getStringArrayListExtra(EXTRA_IDS).orEmpty().mapNotNull { all[it] }
+        val start = given.getOrNull(intent.getIntExtra(EXTRA_INDEX, 0)) ?: run { finish(); return }
 
         // Locked (app went to background / 1 minute idle) -> close right away
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) { VaultLock.unlocked.collect { if (!it) finish() } }
         }
-        show(intent.getIntExtra(EXTRA_INDEX, 0))
+        when {
+            start.isImage -> showPhotos(given.filter { it.isImage }, start)
+            start.isVideo || start.isAudio -> {
+                items = given.filter { it.isVideo || it.isAudio }
+                showMedia(items.indexOf(start))
+            }
+            start.isPdf -> showPdf(start)
+            else -> finish()
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
@@ -83,7 +114,46 @@ class VaultViewerActivity : AppCompatActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun show(i: Int) {
+    // ---------------------------------------------------------------- photos
+
+    private fun showPhotos(photos: List<VaultItem>, start: VaultItem) {
+        items = photos
+        findViewById<View>(R.id.btnPrev).visibility = View.GONE
+        findViewById<View>(R.id.btnNext).visibility = View.GONE
+        pager.visibility = View.VISIBLE
+        val max = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels).coerceAtMost(2560)
+        pager.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = photos.size
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = object : RecyclerView.ViewHolder(
+                ZoomImageView(parent.context).apply {
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    contentDescription = "Private photo"
+                }
+            ) {}
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                val iv = holder.itemView as ZoomImageView
+                val item = photos[position]
+                iv.tag = item.id
+                iv.setImageDrawable(null)
+                Vault.thumbCache.get(item.id)?.let { iv.setImageBitmap(it) } // sharp picture follows
+                lifecycleScope.launch {
+                    val bmp = runCatching { Vault.image(this@VaultViewerActivity, item, max) }.getOrNull()
+                    if (iv.tag == item.id && bmp != null) iv.setImageBitmap(bmp)
+                }
+            }
+        }
+        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                index = position
+                title.text = "${photos[position].name}  (${position + 1}/${photos.size})"
+            }
+        })
+        pager.setCurrentItem(photos.indexOf(start).coerceAtLeast(0), false)
+    }
+
+    // ---------------------------------------------------------------- video / audio
+
+    private fun showMedia(i: Int) {
         if (i !in items.indices) return
         index = i
         val item = items[i]
@@ -91,25 +161,7 @@ class VaultViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnPrev).visibility = if (i > 0) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.btnNext).visibility = if (i < items.lastIndex) View.VISIBLE else View.INVISIBLE
         releasePlayer()
-        if (item.isImage) {
-            playerView.visibility = View.GONE
-            photo.visibility = View.VISIBLE
-            photo.setImageDrawable(null)
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            val max = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels).coerceAtMost(2560)
-            lifecycleScope.launch {
-                val bmp = runCatching { Vault.image(this@VaultViewerActivity, item, max) }.getOrNull()
-                if (index != i) return@launch
-                if (bmp == null) toast("This picture can't be shown") else photo.setImageBitmap(bmp)
-            }
-        } else {
-            photo.visibility = View.GONE
-            playerView.visibility = View.VISIBLE
-            play(item)
-        }
-    }
-
-    private fun play(item: VaultItem) {
+        playerView.visibility = View.VISIBLE
         val factory = DataSource.Factory { VaultDataSource(applicationContext) }
         val p = ExoPlayer.Builder(this).build()
         p.setMediaSource(
@@ -122,20 +174,21 @@ class VaultViewerActivity : AppCompatActivity() {
                 VaultPlayback.isPlaying = isPlaying
             }
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED && index < items.lastIndex) show(index + 1)
+                if (state == Player.STATE_ENDED && index < items.lastIndex) showMedia(index + 1)
             }
         })
         p.prepare()
         p.playWhenReady = true
         player = p
         playerView.player = p
+        playerView.defaultArtwork = null
         if (item.isAudio) {
             playerView.setControllerShowTimeoutMs(0)
             playerView.showController()
             lifecycleScope.launch {
                 Vault.thumb(this@VaultViewerActivity, item)?.let { playerView.defaultArtwork = BitmapDrawable(resources, it) }
             }
-        }
+        } else playerView.setControllerShowTimeoutMs(3000)
         playerView.setFullscreenButtonClickListener { full ->
             requestedOrientation = if (full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -149,6 +202,77 @@ class VaultViewerActivity : AppCompatActivity() {
         VaultPlayback.isPlaying = false
     }
 
+    // ---------------------------------------------------------------- PDF
+
+    private fun showPdf(item: VaultItem) {
+        items = listOf(item)
+        title.text = item.name
+        findViewById<View>(R.id.btnPrev).visibility = View.GONE
+        findViewById<View>(R.id.btnNext).visibility = View.GONE
+        pdfList.visibility = View.VISIBLE
+        pdfList.layoutManager = LinearLayoutManager(this)
+        lifecycleScope.launch {
+            val renderer = runCatching {
+                withContext(Dispatchers.IO) {
+                    val f = Vault.decryptToTemp(this@VaultViewerActivity, item)
+                    pdfFile = f
+                    val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                    pdfPfd = pfd
+                    PdfRenderer(pfd)
+                }
+            }.getOrNull()
+            if (renderer == null) { toast("This PDF can't be shown"); finish(); return@launch }
+            pdfRenderer = renderer
+            title.text = "${item.name}  (${renderer.pageCount} pages)"
+            pdfList.adapter = PdfPageAdapter(renderer)
+        }
+    }
+
+    private inner class PdfPageAdapter(private val renderer: PdfRenderer) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = renderer.pageCount
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = object : RecyclerView.ViewHolder(
+            ImageView(parent.context).apply {
+                val dp = resources.displayMetrics.density
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.widthPixels * 1.41f).toInt()).apply {
+                    setMargins(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
+                }
+                adjustViewBounds = true
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(Color.WHITE)
+                contentDescription = "PDF page"
+            }
+        ) {}
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val iv = holder.itemView as ImageView
+            iv.tag = position
+            iv.setImageDrawable(null)
+            val width = resources.displayMetrics.widthPixels
+            lifecycleScope.launch {
+                val bmp = pdfLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            // PdfRenderer can only have one page open at a time
+                            renderer.openPage(position).use { p ->
+                                val h = (width.toFloat() * p.height / p.width).toInt().coerceAtLeast(1)
+                                Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888).also { b ->
+                                    b.eraseColor(Color.WHITE)
+                                    p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                }
+                            }
+                        }.getOrNull()
+                    }
+                }
+                if (iv.tag == position && bmp != null) {
+                    iv.layoutParams = iv.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+                    iv.setImageBitmap(bmp)
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
     override fun onStop() {
         super.onStop()
         player?.pause()
@@ -156,6 +280,10 @@ class VaultViewerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         if (::playerView.isInitialized) releasePlayer()
+        runCatching { pdfRenderer?.close() }
+        runCatching { pdfPfd?.close() }
+        // The decrypted PDF copy is removed as soon as the viewer closes
+        pdfFile?.parentFile?.let { runCatching { it.deleteRecursively() } }
         super.onDestroy()
     }
 

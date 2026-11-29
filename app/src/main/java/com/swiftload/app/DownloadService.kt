@@ -302,7 +302,7 @@ class DownloadService : Service() {
      */
     @android.annotation.SuppressLint("MissingPermission")
     private suspend fun saveToVault(id: String, file: java.io.File, name: String, mime: String, cat: Category) {
-        Vault.addFile(this, file, name, mime, cat)
+        Vault.addFile(this, file, name, mime, cat, origin = "${android.os.Environment.DIRECTORY_DOWNLOADS}/${Storage.ROOT}/${cat.folder}")
         file.delete()
         DownloadStore.remove(id)
         cancelNotification(id)

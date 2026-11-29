@@ -7,6 +7,8 @@ import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.LruCache
@@ -30,12 +32,45 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+
+/** The vault's tabs. Decided by MIME type; any file type can be stored ("Other"). */
+enum class VaultType(val label: String) {
+    PHOTOS("Photos"), VIDEOS("Videos"), AUDIO("Audio"), DOCUMENTS("Documents"), OTHER("Other");
+
+    companion object {
+        private val DOC_MIMES = setOf(
+            "application/pdf", "application/rtf", "application/msword", "application/vnd.ms-excel",
+            "application/vnd.ms-powerpoint", "application/epub+zip", "application/json", "application/xml",
+        )
+
+        /** image/ -> Photos, video/ -> Videos, audio/ -> Audio, pdf / office / text -> Documents, else Other. */
+        fun of(mime: String?, name: String = ""): VaultType {
+            val m = (mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: Detector.mimeFromExt(name.substringAfterLast('.', "").lowercase(Locale.ROOT)) ?: "").lowercase(Locale.ROOT)
+            return when {
+                m.startsWith("image/") -> PHOTOS
+                m.startsWith("video/") -> VIDEOS
+                m.startsWith("audio/") -> AUDIO
+                m.startsWith("text/") || m in DOC_MIMES ||
+                    m.startsWith("application/vnd.openxmlformats-officedocument") ||
+                    m.startsWith("application/vnd.oasis.opendocument") || m.startsWith("application/vnd.ms-") -> DOCUMENTS
+                else -> OTHER
+            }
+        }
+
+        fun categoryOf(t: VaultType, fallback: Category) = when (t) {
+            PHOTOS -> Category.IMAGE; VIDEOS -> Category.VIDEO; AUDIO -> Category.AUDIO; DOCUMENTS -> Category.DOCUMENT
+            OTHER -> if (fallback == Category.ARCHIVE || fallback == Category.APP) fallback else Category.OTHER
+        }
+    }
+}
 
 /** One file in the Private vault. */
 data class VaultItem(
@@ -45,26 +80,44 @@ data class VaultItem(
     val category: Category,
     val size: Long,
     val addedAt: Long,
-    val folder: String = "",
+    /** Album id ("" = in no album). An item is in at most one album. */
+    val album: String = "",
     val durationMs: Long = -1,
     val hasThumb: Boolean = false,
+    /** Public folder it came from ("DCIM/Camera", "Download/VDM/Video"); "Move out" puts it back there. */
+    val origin: String = "",
 ) {
-    val isVideo get() = category == Category.VIDEO
-    val isAudio get() = category == Category.AUDIO
-    val isImage get() = category == Category.IMAGE
+    val type: VaultType get() = VaultType.of(mime, name)
+    val isVideo get() = type == VaultType.VIDEOS
+    val isAudio get() = type == VaultType.AUDIO
+    val isImage get() = type == VaultType.PHOTOS
+    val isPdf get() = mime.equals("application/pdf", true) || name.endsWith(".pdf", true)
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("mime", mime); put("category", category.name)
-        put("size", size); put("addedAt", addedAt); put("folder", folder)
-        put("durationMs", durationMs); put("hasThumb", hasThumb)
+        put("size", size); put("addedAt", addedAt); put("album", album)
+        put("durationMs", durationMs); put("hasThumb", hasThumb); put("origin", origin)
     }
 
     companion object {
         fun fromJson(o: JSONObject) = VaultItem(
             id = o.getString("id"), name = o.getString("name"), mime = o.optString("mime", "application/octet-stream"),
             category = runCatching { Category.valueOf(o.getString("category")) }.getOrDefault(Category.OTHER),
-            size = o.optLong("size", -1), addedAt = o.optLong("addedAt"), folder = o.optString("folder"),
-            durationMs = o.optLong("durationMs", -1), hasThumb = o.optBoolean("hasThumb"),
+            size = o.optLong("size", -1), addedAt = o.optLong("addedAt"),
+            // v3.0.0 stored a folder NAME in "folder"; it is turned into an album id when the index loads
+            album = o.optString("album", o.optString("folder")),
+            durationMs = o.optLong("durationMs", -1), hasThumb = o.optBoolean("hasThumb"), origin = o.optString("origin"),
+        )
+    }
+}
+
+/** An album in the vault (stored only in the encrypted index). [cover] = item id, null = newest item. */
+data class VaultAlbum(val id: String, val name: String, val createdAt: Long, val cover: String? = null) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("createdAt", createdAt).put("cover", cover ?: "")
+
+    companion object {
+        fun fromJson(o: JSONObject) = VaultAlbum(
+            o.getString("id"), o.getString("name"), o.optLong("createdAt"), o.optString("cover").ifEmpty { null },
         )
     }
 }
@@ -74,7 +127,7 @@ data class VaultItem(
  * in Gallery, Files or other apps, and everything is encrypted (see [VaultCrypto]):
  *
  *   vault/key.bin          the vault's AES-256 data key, wrapped (AES-GCM) by a non-exportable Android Keystore key
- *   vault/index.enc        encrypted list of files and folders (names are private too)
+ *   vault/index.enc        encrypted list of files and albums (names are private too)
  *   vault/files/<id>.enc   encrypted files
  *   vault/thumbs/<id>.enc  encrypted thumbnails for the grid
  *
@@ -87,8 +140,8 @@ object Vault {
 
     private val _items = MutableStateFlow<List<VaultItem>>(emptyList())
     val items: StateFlow<List<VaultItem>> = _items
-    private val _folders = MutableStateFlow<List<String>>(emptyList())
-    val folders: StateFlow<List<String>> = _folders
+    private val _albums = MutableStateFlow<List<VaultAlbum>>(emptyList())
+    val albums: StateFlow<List<VaultAlbum>> = _albums
     @Volatile private var loaded = false
     @Volatile private var dataKey: SecretKey? = null
 
@@ -100,7 +153,7 @@ object Vault {
     fun dir(c: Context) = File(c.filesDir, "vault").apply { mkdirs() }
     fun fileOf(c: Context, id: String) = File(dir(c), "files/$id.enc")
     private fun thumbOf(c: Context, id: String) = File(dir(c), "thumbs/$id.enc")
-    /** Decrypted copies for Share / Open with; wiped on lock, on app start and after sharing. */
+    /** Decrypted copies for Share / Open with / PDF viewer; wiped on lock, on app start and after use. */
     fun tempDir(c: Context) = File(c.cacheDir, "vault_tmp").apply { mkdirs() }
 
     // ---------------------------------------------------------------- keys
@@ -160,21 +213,39 @@ object Vault {
         val f = File(dir(c), "index.enc")
         if (f.exists()) {
             val o = JSONObject(String(VaultCrypto.Reader(f, key(c)).inputStream().use { it.readBytes() }))
-            val arr = o.optJSONArray("items") ?: JSONArray()
-            _items.value = (0 until arr.length()).map { VaultItem.fromJson(arr.getJSONObject(it)) }
-                .filter { fileOf(c, it.id).exists() }
-            val fa = o.optJSONArray("folders") ?: JSONArray()
-            _folders.value = (0 until fa.length()).map { fa.getString(it) }
+            val (items, albums) = parseIndex(o)
+            _items.value = items.filter { fileOf(c, it.id).exists() }
+            _albums.value = albums
         }
         loaded = true
     }
 
+    /** Items + albums from an index or backup; converts v3.0.0 "folders" (names) into albums. */
+    private fun parseIndex(o: JSONObject): Pair<List<VaultItem>, List<VaultAlbum>> {
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        var items = (0 until arr.length()).map { VaultItem.fromJson(arr.getJSONObject(it)) }
+        val albums = mutableListOf<VaultAlbum>()
+        o.optJSONArray("albums")?.let { a -> (0 until a.length()).forEach { albums += VaultAlbum.fromJson(a.getJSONObject(it)) } }
+        val oldFolders = o.optJSONArray("folders")
+        if (oldFolders != null && o.optJSONArray("albums") == null) {
+            val byName = (0 until oldFolders.length()).map { oldFolders.getString(it) }.associateWith {
+                VaultAlbum(UUID.randomUUID().toString(), it, System.currentTimeMillis())
+            }
+            albums += byName.values
+            items = items.map { i -> if (i.album.isNotEmpty()) i.copy(album = byName[i.album]?.id ?: "") else i }
+        }
+        val ids = albums.map { it.id }.toSet()
+        items = items.map { if (it.album.isNotEmpty() && it.album !in ids) it.copy(album = "") else it }
+        return items to albums
+    }
+
+    private fun indexJson(items: List<VaultItem>, albums: List<VaultAlbum>) = JSONObject()
+        .put("items", JSONArray().apply { items.forEach { put(it.toJson()) } })
+        .put("albums", JSONArray().apply { albums.forEach { put(it.toJson()) } })
+
     private fun saveLocked(c: Context) {
-        val o = JSONObject()
-            .put("items", JSONArray().apply { _items.value.forEach { put(it.toJson()) } })
-            .put("folders", JSONArray().apply { _folders.value.forEach { put(it) } })
         val tmp = File(dir(c), "index.enc.tmp")
-        VaultCrypto.encrypt(tmp.outputStream(), key(c)).use { it.write(o.toString().toByteArray()) }
+        VaultCrypto.encrypt(tmp.outputStream(), key(c)).use { it.write(indexJson(_items.value, _albums.value).toString().toByteArray()) }
         if (!tmp.renameTo(File(dir(c), "index.enc"))) throw IOException("Could not save the vault")
     }
 
@@ -185,12 +256,13 @@ object Vault {
     // ---------------------------------------------------------------- adding
 
     /**
-     * Encrypts [input] into the vault. [thumbSource] is the plain file / content Uri used to make a thumbnail
-     * (read before the original is deleted).
+     * Encrypts [input] into the vault and checks the encrypted copy (size + it decrypts) before it is listed.
+     * [expectedSize] (if known) must match. [thumbSource] is the plain File / content Uri used for the
+     * thumbnail (read before the original is removed). Throws if the copy is not right (nothing is kept then).
      */
     suspend fun add(
         c: Context, input: () -> InputStream, name: String, mime: String, category: Category,
-        thumbSource: Any? = null, folder: String = "",
+        thumbSource: Any? = null, expectedSize: Long = -1, origin: String = "", album: String = "",
     ): VaultItem = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val dest = fileOf(c, id).apply { parentFile?.mkdirs() }
@@ -206,49 +278,91 @@ object Vault {
                     }
                 }
             }
+            if (expectedSize >= 0 && size != expectedSize) throw IOException("Copy incomplete ($size of $expectedSize bytes)")
+            if (!verify(c, dest, size)) throw IOException("The encrypted copy could not be checked")
         } catch (e: Throwable) {
             dest.delete(); throw e
         }
-        val (thumb, duration) = runCatching { makeThumb(c, thumbSource, category) }.getOrDefault(null to -1L)
+        val (thumb, duration) = runCatching { makeThumb(c, thumbSource, VaultType.of(mime, name)) }.getOrDefault(null to -1L)
         if (thumb != null) {
             val t = thumbOf(c, id).apply { parentFile?.mkdirs() }
             val bos = ByteArrayOutputStream()
             thumb.compress(Bitmap.CompressFormat.JPEG, 82, bos)
             VaultCrypto.encrypt(t.outputStream(), key(c)).use { it.write(bos.toByteArray()) }
         }
-        val item = VaultItem(id, name, mime, category, size, System.currentTimeMillis(), folder, duration, thumb != null)
+        val item = VaultItem(id, name, mime, category, size, System.currentTimeMillis(), album, duration, thumb != null, origin)
         edit(c) { _items.value = listOf(item) + _items.value }
         item
     }
 
-    suspend fun addFile(c: Context, file: File, name: String, mime: String, category: Category): VaultItem =
-        add(c, { file.inputStream() }, name, mime, category, thumbSource = file)
+    /** Decrypts the whole encrypted file once (every chunk is authenticated) and compares the size. */
+    private fun verify(c: Context, f: File, size: Long): Boolean = runCatching {
+        VaultCrypto.Reader(f, key(c)).use { r ->
+            if (r.size != size) return false
+            var pos = 0L
+            var i = 0L
+            while (pos < r.size) { pos += r.chunk(i++).size }
+            pos == size
+        }
+    }.getOrDefault(false)
 
-    suspend fun addUri(c: Context, uri: Uri, name: String, mime: String, category: Category): VaultItem =
-        add(c, { c.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read $name") }, name, mime, category, thumbSource = uri)
+    suspend fun addFile(c: Context, file: File, name: String, mime: String, category: Category, origin: String = ""): VaultItem =
+        add(c, { file.inputStream() }, name, mime, category, thumbSource = file, expectedSize = file.length(), origin = origin)
+
+    suspend fun addUri(c: Context, uri: Uri, name: String, mime: String, category: Category, origin: String = ""): VaultItem =
+        add(c, { c.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read $name") }, name, mime, category,
+            thumbSource = uri, expectedSize = sizeOf(c, uri), origin = origin)
+
+    /** Size reported by the provider, -1 if unknown. */
+    fun sizeOf(c: Context, uri: Uri): Long = runCatching {
+        c.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cur ->
+            if (cur.moveToFirst() && !cur.isNull(0)) cur.getLong(0) else -1L
+        }
+    }.getOrNull() ?: -1L
 
     private const val THUMB = 360
 
     /** Thumbnail + duration made from the PLAIN source before it is deleted. */
-    private fun makeThumb(c: Context, src: Any?, category: Category): Pair<Bitmap?, Long> {
+    private fun makeThumb(c: Context, src: Any?, type: VaultType): Pair<Bitmap?, Long> {
         if (src == null) return null to -1
-        return when (category) {
-            Category.IMAGE -> decodeImage(c, src, THUMB) to -1L
-            Category.VIDEO, Category.AUDIO -> {
+        return when (type) {
+            VaultType.PHOTOS -> decodeImage(c, src, THUMB) to -1L
+            VaultType.VIDEOS, VaultType.AUDIO -> {
                 val r = MediaMetadataRetriever()
                 try {
                     when (src) { is File -> r.setDataSource(src.absolutePath); is Uri -> r.setDataSource(c, src) }
                     val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: -1
-                    val bmp = if (category == Category.VIDEO) {
+                    val bmp = if (type == VaultType.VIDEOS) {
                         if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, THUMB, THUMB)
                         else r.frameAtTime?.let { scale(it, THUMB) }
                     } else r.embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { scale(it, THUMB) }
                     bmp to dur
                 } finally { runCatching { r.release() } }
             }
+            VaultType.DOCUMENTS -> pdfThumb(c, src) to -1L
             else -> null to -1L
         }
     }
+
+    /** First page of a PDF as a small picture. */
+    private fun pdfThumb(c: Context, src: Any): Bitmap? = runCatching {
+        val pfd = when (src) {
+            is File -> android.os.ParcelFileDescriptor.open(src, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            is Uri -> c.contentResolver.openFileDescriptor(src, "r")
+            else -> null
+        } ?: return null
+        pfd.use {
+            android.graphics.pdf.PdfRenderer(it).use { r ->
+                r.openPage(0).use { p ->
+                    val s = THUMB.toFloat() / maxOf(p.width, p.height)
+                    val bmp = Bitmap.createBitmap((p.width * s).toInt().coerceAtLeast(1), (p.height * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(android.graphics.Color.WHITE)
+                    p.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bmp
+                }
+            }
+        }
+    }.getOrNull()
 
     private fun scale(b: Bitmap, max: Int): Bitmap {
         val s = max.toFloat() / maxOf(b.width, b.height)
@@ -302,7 +416,7 @@ object Vault {
         decodeImage(c, bytes, max)
     }
 
-    /** Decrypted copy in the temp folder (for Share / Open with). */
+    /** Decrypted copy in the temp folder (for Share / Open with / the PDF viewer). */
     suspend fun decryptToTemp(c: Context, item: VaultItem): File = withContext(Dispatchers.IO) {
         val out = File(File(tempDir(c), item.id).apply { mkdirs() }, Storage.sanitize(item.name))
         reader(c, item).inputStream().use { inp -> out.outputStream().use { inp.copyTo(it, 1 shl 16) } }
@@ -314,45 +428,80 @@ object Vault {
     suspend fun delete(c: Context, ids: Collection<String>) = edit(c) {
         ids.forEach { fileOf(c, it).delete(); thumbOf(c, it).delete(); thumbCache.remove(it) }
         _items.value = _items.value.filterNot { it.id in ids }
+        _albums.value = _albums.value.map { if (it.cover in ids) it.copy(cover = null) else it }
     }
 
-    suspend fun moveToFolder(c: Context, ids: Collection<String>, folder: String) = edit(c) {
-        if (folder.isNotEmpty() && folder !in _folders.value) _folders.value = _folders.value + folder
-        _items.value = _items.value.map { if (it.id in ids) it.copy(folder = folder) else it }
+    // ---------------------------------------------------------------- albums
+
+    suspend fun createAlbum(c: Context, name: String): VaultAlbum {
+        val a = VaultAlbum(UUID.randomUUID().toString(), name, System.currentTimeMillis())
+        edit(c) { _albums.value = _albums.value + a }
+        return a
     }
 
-    suspend fun createFolder(c: Context, name: String) = edit(c) {
-        if (name !in _folders.value) _folders.value = (_folders.value + name).sorted()
+    suspend fun renameAlbum(c: Context, id: String, name: String) = edit(c) {
+        _albums.value = _albums.value.map { if (it.id == id) it.copy(name = name) else it }
     }
 
-    suspend fun renameFolder(c: Context, old: String, new: String) = edit(c) {
-        _folders.value = (_folders.value.filterNot { it == old || it == new } + new).sorted()
-        _items.value = _items.value.map { if (it.folder == old) it.copy(folder = new) else it }
+    suspend fun setCover(c: Context, albumId: String, itemId: String) = edit(c) {
+        _albums.value = _albums.value.map { if (it.id == albumId) it.copy(cover = itemId) else it }
     }
 
-    /** Deletes the folder only; its files move to the main view. */
-    suspend fun deleteFolder(c: Context, name: String) = edit(c) {
-        _folders.value = _folders.value - name
-        _items.value = _items.value.map { if (it.folder == name) it.copy(folder = "") else it }
+    /** Puts items into an album ("" = remove from their album). An item is in one album at most. */
+    suspend fun setAlbum(c: Context, ids: Collection<String>, albumId: String) = edit(c) {
+        _items.value = _items.value.map { if (it.id in ids) it.copy(album = albumId) else it }
     }
 
-    /** "Move out to Gallery": decrypts back to Download/VDM/<Category>/ and removes it from the vault. */
+    /** Deletes the album; its files are deleted too ([deleteFiles]) or go back to "All". */
+    suspend fun deleteAlbum(c: Context, id: String, deleteFiles: Boolean) = edit(c) {
+        val inside = _items.value.filter { it.album == id }.map { it.id }.toSet()
+        if (deleteFiles) {
+            inside.forEach { fileOf(c, it).delete(); thumbOf(c, it).delete(); thumbCache.remove(it) }
+            _items.value = _items.value.filterNot { it.id in inside }
+        } else {
+            _items.value = _items.value.map { if (it.id in inside) it.copy(album = "") else it }
+        }
+        _albums.value = _albums.value.filterNot { it.id == id }
+    }
+
+    /** Cover item of an album: the chosen one, else the newest item in it. */
+    fun coverOf(album: VaultAlbum): VaultItem? {
+        val inAlbum = _items.value.filter { it.album == album.id }
+        return inAlbum.firstOrNull { it.id == album.cover } ?: inAlbum.filter { it.hasThumb }.maxByOrNull { it.addedAt }
+    }
+
+    // ---------------------------------------------------------------- move out
+
+    /** Where "Move out" puts a file: its original folder, else Pictures/VDM, Movies/VDM or Download/VDM/<type>. */
+    fun moveOutDir(item: VaultItem): String = item.origin.ifEmpty {
+        when (item.type) {
+            VaultType.PHOTOS -> "${Environment.DIRECTORY_PICTURES}/${Storage.ROOT}"
+            VaultType.VIDEOS -> "${Environment.DIRECTORY_MOVIES}/${Storage.ROOT}"
+            else -> "${Environment.DIRECTORY_DOWNLOADS}/${Storage.ROOT}/${item.category.folder}"
+        }
+    }
+
+    /** "Move out": decrypts back to its folder (Gallery / Files see it again) and removes it from the vault. */
     suspend fun moveOut(c: Context, item: VaultItem): Uri = withContext(Dispatchers.IO) {
         val tmp = File(Storage.tempDir(c, "vault-" + item.id), Storage.sanitize(item.name))
         reader(c, item).inputStream().use { inp -> tmp.outputStream().use { inp.copyTo(it, 1 shl 16) } }
+        val dir = moveOutDir(item)
         val uri = try {
-            Storage.publish(c, tmp, item.name, item.mime, item.category)
+            Storage.publishTo(c, tmp, item.name, item.mime, dir, item.category)
         } finally { tmp.parentFile?.deleteRecursively() }
-        // Show it in the Play tab again
-        DownloadStore.add(
-            DownloadItem(
-                url = "", title = item.name.let { if (item.category == Category.VIDEO || item.category == Category.AUDIO) it.substringBeforeLast('.') else it },
-                mode = if (item.category == Category.VIDEO) Mode.VIDEO else if (item.category == Category.AUDIO) Mode.AUDIO_MP3 else Mode.FILE,
-                category = item.category, status = Status.DONE, progress = 100, sizeBytes = item.size,
-                fileUri = uri.toString(), mime = item.mime, durationMs = item.durationMs,
-                thumbnailUrl = if (item.category == Category.IMAGE) uri.toString() else null,
+        // A VDM download goes back into the Play tab too
+        if (dir.startsWith("${Environment.DIRECTORY_DOWNLOADS}/${Storage.ROOT}")) {
+            val media = item.category == Category.VIDEO || item.category == Category.AUDIO
+            DownloadStore.add(
+                DownloadItem(
+                    url = "", title = if (media) item.name.substringBeforeLast('.') else item.name,
+                    mode = if (item.category == Category.VIDEO) Mode.VIDEO else if (item.category == Category.AUDIO) Mode.AUDIO_MP3 else Mode.FILE,
+                    category = item.category, status = Status.DONE, progress = 100, sizeBytes = item.size,
+                    fileUri = uri.toString(), mime = item.mime, durationMs = item.durationMs,
+                    thumbnailUrl = if (item.category == Category.IMAGE) uri.toString() else null,
+                )
             )
-        )
+        }
         delete(c, listOf(item.id))
         uri
     }
@@ -368,17 +517,13 @@ object Vault {
         entrySize = size
     }
 
-    /** Writes a password-protected (AES-256) .zip with all files, thumbnails and the file list. */
+    /** Writes a password-protected (AES-256) .zip with all files, thumbnails, types and albums. */
     suspend fun backup(c: Context, out: java.io.OutputStream, password: CharArray, onProgress: (Int, Int) -> Unit) =
         withContext(Dispatchers.IO) {
             load(c)
             val all = _items.value
             ZipOutputStream(out, password).use { zip ->
-                val index = JSONObject()
-                    .put("format", "vdm-vault-backup-1")
-                    .put("items", JSONArray().apply { all.forEach { put(it.toJson()) } })
-                    .put("folders", JSONArray().apply { _folders.value.forEach { put(it) } })
-                    .toString().toByteArray()
+                val index = indexJson(all, _albums.value).put("format", "vdm-vault-backup-2").toString().toByteArray()
                 zip.putNextEntry(zipParams("vdm-vault.json", index.size.toLong()))
                 zip.write(index)
                 zip.closeEntry()
@@ -403,12 +548,12 @@ object Vault {
 
     class WrongPasswordException : IOException("Wrong password or not a VDM backup")
 
-    /** Adds the files of a backup .zip to the vault (existing files are kept). Returns how many were restored. */
+    /** Adds the files and albums of a backup .zip to the vault (existing files are kept). Returns how many were restored. */
     suspend fun restore(c: Context, input: InputStream, password: CharArray, onProgress: (Int) -> Unit): Int =
         withContext(Dispatchers.IO) {
             load(c)
             var meta: Map<String, VaultItem> = emptyMap()
-            var folders: List<String> = emptyList()
+            var albums: List<VaultAlbum> = emptyList()
             val restored = mutableListOf<VaultItem>()
             val newIds = mutableMapOf<String, String>()
             try {
@@ -418,11 +563,9 @@ object Vault {
                         val name = entry.fileName
                         when {
                             name == "vdm-vault.json" -> {
-                                val o = JSONObject(String(zip.readBytes()))
-                                val arr = o.getJSONArray("items")
-                                meta = (0 until arr.length()).map { VaultItem.fromJson(arr.getJSONObject(it)) }.associateBy { it.id }
-                                val fa = o.optJSONArray("folders") ?: JSONArray()
-                                folders = (0 until fa.length()).map { fa.getString(it) }
+                                val (items, a) = parseIndex(JSONObject(String(zip.readBytes())))
+                                meta = items.associateBy { it.id }
+                                albums = a
                             }
                             name.startsWith("files/") -> {
                                 val old = name.removePrefix("files/")
@@ -451,7 +594,9 @@ object Vault {
             }
             if (meta.isEmpty() && restored.isEmpty()) throw WrongPasswordException()
             edit(c) {
-                _folders.value = (_folders.value + folders).distinct().sorted()
+                // Same album id already here -> merge into it; covers point to the new item ids
+                val have = _albums.value.map { it.id }.toSet()
+                _albums.value = _albums.value + albums.filter { it.id !in have }.map { a -> a.copy(cover = a.cover?.let { newIds[it] }) }
                 _items.value = restored + _items.value
             }
             restored.size

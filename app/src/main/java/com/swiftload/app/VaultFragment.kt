@@ -36,8 +36,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -50,8 +53,10 @@ import java.util.Locale
 
 /**
  * "Private" tab: PIN-locked, encrypted vault (see [Vault], [VaultLock]).
- * Grid with folders, sort, multi-select; import from the gallery; move out; share; backup / restore.
- * MainActivity sets FLAG_SECURE while this tab is visible. No ads in here.
+ * Tabs Photos | Videos | Audio | Documents | Other, albums ("All" + album cards), sort, multi-select,
+ * real "move" from the gallery, move out, share, backup / restore.
+ * MainActivity sets FLAG_SECURE while this tab is visible. Ads: only a banner on the PIN screen and one
+ * interstitial before the vault opens (see AdsManager) — never where private files are shown.
  */
 class VaultFragment : Fragment(R.layout.fragment_vault) {
 
@@ -65,29 +70,51 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
     private lateinit var empty: TextView
     private lateinit var selectionBar: View
     private lateinit var selCount: TextView
+    private lateinit var typeTabs: TabLayout
 
-    private var folder: String? = null           // null = main view
+    private var type = VaultType.PHOTOS
+    private var album: String? = null           // null = "All"
     private val selected = linkedSetOf<String>()
     private var askedBiometric = false
     /** True between the PIN check and the end of the "before the vault opens" interstitial: nothing private is shown. */
     private var adGate = false
-    private val adapter = VaultAdapter()
+    private val adapter = GridAdapter()
+    private val albumAdapter = AlbumAdapter()
 
     private fun uiPrefs() = requireContext().getSharedPreferences("vault_ui", Context.MODE_PRIVATE)
     private var sort: Int
         get() = uiPrefs().getInt("sort", 0)
         set(v) = uiPrefs().edit().putInt("sort", v).apply()
+    private var albumSort: Int // 0 = name, 1 = newest first
+        get() = uiPrefs().getInt("albumSort", 0)
+        set(v) = uiPrefs().edit().putInt("albumSort", v).apply()
 
     // ---------------------------------------------------------------- system screens (keep the vault unlocked)
 
-    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
+    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { uris ->
         VaultLock.externalScreenOpen = false
-        if (uris.isNotEmpty()) importUris(uris)
+        if (uris.isNotEmpty()) moveIntoVault(uris, fromGallery = true)
     }
+
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        VaultLock.externalScreenOpen = false
+        if (uris.isNotEmpty()) moveIntoVault(uris, fromGallery = false)
+    }
+
+    /** Originals waiting for Android's delete step, and how many were moved. */
+    private var pendingDelete: List<Uri> = emptyList()
+    private var pendingMovedCount = 0
 
     private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         VaultLock.externalScreenOpen = false
-        toast(if (res.resultCode == Activity.RESULT_OK) "Originals deleted from your gallery" else "Originals kept in your gallery")
+        if (res.resultCode == Activity.RESULT_OK) toast(movedText(pendingMovedCount))
+        else toast("Moved to Private. The original is still in your gallery.")
+        pendingDelete = emptyList()
+    }
+
+    private val manageMediaSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        VaultLock.externalScreenOpen = false
+        requestDelete(pendingDelete) // with or without the access: Android asks once for all files if not granted
     }
 
     private val shareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -127,6 +154,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
         empty = view.findViewById(R.id.vaultEmpty)
         selectionBar = view.findViewById(R.id.selectionBar)
         selCount = view.findViewById(R.id.selCount)
+        typeTabs = view.findViewById(R.id.typeTabs)
 
         view.findViewById<View>(R.id.btnSetup).setOnClickListener { startSetup() }
         view.findViewById<View>(R.id.btnUnlock).setOnClickListener { tryUnlock() }
@@ -137,17 +165,29 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
             if ((t?.length ?: 0) == VaultLock.pinLength(requireContext())) tryUnlock()
         }
 
-        btnUp.setOnClickListener { folder = null; clearSelection(); render() }
+        btnUp.setOnClickListener { album = null; clearSelection(); renderContent() }
         view.findViewById<View>(R.id.btnLock).setOnClickListener { VaultLock.lock() }
         view.findViewById<View>(R.id.btnSort).setOnClickListener { chooseSort() }
         view.findViewById<View>(R.id.btnMore).setOnClickListener { moreMenu() }
-        view.findViewById<View>(R.id.btnImport).setOnClickListener { importFromGallery() }
-        view.findViewById<View>(R.id.btnNewFolder).setOnClickListener { newFolder() }
+        view.findViewById<View>(R.id.btnImport).setOnClickListener { importMenu() }
+        view.findViewById<View>(R.id.btnNewAlbum).setOnClickListener { newAlbum() }
         view.findViewById<View>(R.id.btnSelClose).setOnClickListener { clearSelection() }
         view.findViewById<View>(R.id.btnSelOut).setOnClickListener { moveOut(selectedItems()) }
         view.findViewById<View>(R.id.btnSelShare).setOnClickListener { share(selectedItems()) }
-        view.findViewById<View>(R.id.btnSelFolder).setOnClickListener { chooseFolder(selectedItems()) }
+        view.findViewById<View>(R.id.btnSelAlbum).setOnClickListener { albumActions(selectedItems()) }
         view.findViewById<View>(R.id.btnSelDelete).setOnClickListener { delete(selectedItems()) }
+
+        VaultType.values().forEach { t -> typeTabs.addTab(typeTabs.newTab().setText(t.label).setTag(t)) }
+        typeTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(t: TabLayout.Tab) { type = t.tag as VaultType; clearSelection(); renderContent() }
+            override fun onTabUnselected(t: TabLayout.Tab) {}
+            override fun onTabReselected(t: TabLayout.Tab) {}
+        })
+
+        val strip = view.findViewById<RecyclerView>(R.id.albumStrip)
+        strip.layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
+        strip.adapter = albumAdapter
+        strip.itemAnimator = null
 
         val grid = view.findViewById<RecyclerView>(R.id.grid)
         grid.layoutManager = GridLayoutManager(requireContext(), 3)
@@ -156,7 +196,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                combine(VaultLock.unlocked, Vault.items, Vault.folders) { u, _, _ -> u }.collect { render() }
+                combine(VaultLock.unlocked, Vault.items, Vault.albums) { u, _, _ -> u }.collect { render() }
             }
         }
     }
@@ -196,7 +236,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
 
     private fun showLockScreen() {
         val c = requireContext()
-        selected.clear(); folder = null
+        selected.clear(); album = null
         val bio = VaultLock.biometricEnabled(c) && biometricAvailable()
         view?.findViewById<View>(R.id.btnFingerprint)?.visibility = if (bio) View.VISIBLE else View.GONE
         VaultLock.waitMs(c).let { if (it > 0) lockMsg.text = "Too many wrong PINs. Try again in ${it / 1000 + 1} s." }
@@ -329,17 +369,14 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
         }.onFailure { onFail() }
     }
 
-    // ---------------------------------------------------------------- grid
+    // ---------------------------------------------------------------- type tabs, albums, grid
 
-    /** Rows of the current view: folders first (main view only), then files. */
-    private sealed class Cell {
-        data class Folder(val name: String, val count: Int) : Cell()
-        data class File(val item: VaultItem) : Cell()
-    }
+    private fun sortedAlbums(): List<VaultAlbum> =
+        if (albumSort == 1) Vault.albums.value.sortedByDescending { it.createdAt }
+        else Vault.albums.value.sortedBy { it.name.lowercase(Locale.ROOT) }
 
     private fun currentFiles(): List<VaultItem> {
-        val f = folder ?: ""
-        val list = Vault.items.value.filter { it.folder == f }
+        val list = Vault.items.value.filter { it.type == type && (album == null || it.album == album) }
         return when (sort) {
             1 -> list.sortedByDescending { it.size }
             2 -> list.sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -348,18 +385,29 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
     }
 
     private fun renderContent() {
-        val files = currentFiles()
-        val cells = mutableListOf<Cell>()
-        if (folder == null) {
-            val counts = Vault.items.value.groupingBy { it.folder }.eachCount()
-            Vault.folders.value.forEach { cells += Cell.Folder(it, counts[it] ?: 0) }
+        if (view == null) return
+        // Tab titles with counts
+        val counts = Vault.items.value.groupingBy { it.type }.eachCount()
+        for (i in 0 until typeTabs.tabCount) {
+            val t = typeTabs.getTabAt(i) ?: continue
+            val vt = t.tag as VaultType
+            t.text = "${vt.label} (${counts[vt] ?: 0})"
         }
-        files.forEach { cells += Cell.File(it) }
+        if (album != null && Vault.albums.value.none { it.id == album }) album = null
+        val files = currentFiles()
         selected.retainAll(files.map { it.id }.toSet())
-        adapter.submit(cells)
-        title.text = folder ?: "Private"
-        btnUp.visibility = if (folder != null) View.VISIBLE else View.GONE
-        empty.visibility = if (cells.isEmpty()) View.VISIBLE else View.GONE
+        albumAdapter.submit()
+        adapter.submit(files)
+        val albumName = Vault.albums.value.firstOrNull { it.id == album }?.name
+        title.text = albumName ?: "Private"
+        btnUp.visibility = if (album != null) View.VISIBLE else View.GONE
+        empty.visibility = if (files.isEmpty()) View.VISIBLE else View.GONE
+        empty.text = when {
+            album != null -> "No ${type.label.lowercase(Locale.ROOT)} in this album yet.\n\nSelect files (long-press) → Album → Add to album."
+            type == VaultType.PHOTOS || type == VaultType.VIDEOS ->
+                "No ${type.label.lowercase(Locale.ROOT)} yet.\n\nTap “＋ Move from gallery”, or tap 🔒 on any download."
+            else -> "No ${type.label.lowercase(Locale.ROOT)} yet.\n\nTap “＋ Move from gallery” → Files, or tap 🔒 on any download."
+        }
         renderSelection()
     }
 
@@ -369,23 +417,9 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
         adapter.notifyItemRangeChanged(0, adapter.itemCount, "sel")
     }
 
-    private fun clearSelection() { selected.clear(); renderSelection() }
+    private fun clearSelection() { selected.clear(); if (view != null) renderSelection() }
 
     private fun selectedItems() = Vault.items.value.filter { it.id in selected }
-
-    private fun onCellClick(cell: Cell) {
-        when (cell) {
-            is Cell.Folder -> if (selected.isEmpty()) { folder = cell.name; render() }
-            is Cell.File -> if (selected.isNotEmpty()) toggle(cell.item.id) else open(cell.item)
-        }
-    }
-
-    private fun onCellLongClick(cell: Cell) {
-        when (cell) {
-            is Cell.Folder -> folderMenu(cell.name)
-            is Cell.File -> toggle(cell.item.id)
-        }
-    }
 
     private fun toggle(id: String) {
         if (!selected.add(id)) selected.remove(id)
@@ -393,14 +427,15 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
     }
 
     private fun open(item: VaultItem) {
-        if (item.isImage || item.isVideo || item.isAudio) {
-            val viewable = currentFiles().filter { it.isImage || it.isVideo || it.isAudio }
-            VaultViewerActivity.open(requireContext(), viewable, viewable.indexOf(item).coerceAtLeast(0))
+        if (VaultViewerActivity.canView(item)) {
+            val list = currentFiles()
+            VaultViewerActivity.open(requireContext(), list, list.indexOf(item).coerceAtLeast(0))
             return
         }
+        // Word, Excel, ZIP, APK … : another app opens a temporary decrypted copy
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(item.name)
-            .setItems(arrayOf("Open with other app", "Share", "Move out", "Delete")) { _, w ->
+            .setItems(arrayOf("Open with…", "Share", "Move out", "Delete")) { _, w ->
                 when (w) {
                     0 -> openWith(item)
                     1 -> share(listOf(item))
@@ -411,11 +446,75 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
             .show()
     }
 
-    private inner class VaultAdapter : RecyclerView.Adapter<VaultAdapter.VH>() {
-        private var cells: List<Cell> = emptyList()
+    /** "All" card, one card per album (cover + count of items of this tab's type), "＋ New album". */
+    private inner class AlbumAdapter : RecyclerView.Adapter<AlbumAdapter.VH>() {
+        private var albums: List<VaultAlbum> = emptyList()
 
         @android.annotation.SuppressLint("NotifyDataSetChanged")
-        fun submit(list: List<Cell>) { cells = list; notifyDataSetChanged() }
+        fun submit() { albums = sortedAlbums(); notifyDataSetChanged() }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val card = v as MaterialCardView
+            val icon: TextView = v.findViewById(R.id.albumIcon)
+            val cover: ImageView = v.findViewById(R.id.albumCover)
+            val name: TextView = v.findViewById(R.id.albumName)
+            val count: TextView = v.findViewById(R.id.albumCount)
+        }
+
+        override fun getItemCount() = albums.size + 2
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_vault_album, parent, false))
+
+        override fun onBindViewHolder(h: VH, position: Int) {
+            val dp = h.itemView.resources.displayMetrics.density
+            h.cover.setImageDrawable(null)
+            h.cover.tag = null
+            h.itemView.setOnLongClickListener(null)
+            when (position) {
+                0 -> {
+                    h.icon.text = "🗂️"
+                    h.name.text = "All"
+                    h.count.text = "${Vault.items.value.count { it.type == type }}"
+                    h.card.strokeWidth = if (album == null) (2 * dp).toInt() else 0
+                    h.itemView.setOnClickListener { album = null; clearSelection(); renderContent() }
+                }
+                itemCount - 1 -> {
+                    h.icon.text = "＋"
+                    h.name.text = "New album"
+                    h.count.text = ""
+                    h.card.strokeWidth = 0
+                    h.itemView.setOnClickListener { newAlbum() }
+                }
+                else -> {
+                    val a = albums[position - 1]
+                    h.icon.text = "📁"
+                    h.name.text = a.name
+                    val n = Vault.items.value.count { it.album == a.id && it.type == type }
+                    val total = Vault.items.value.count { it.album == a.id }
+                    h.count.text = if (n == total) "$n" else "$n · $total in all tabs"
+                    h.card.strokeWidth = if (album == a.id) (2 * dp).toInt() else 0
+                    h.itemView.setOnClickListener { album = a.id; clearSelection(); renderContent() }
+                    h.itemView.setOnLongClickListener { albumMenu(a); true }
+                    Vault.coverOf(a)?.let { c ->
+                        h.cover.tag = c.id
+                        val cached = Vault.thumbCache.get(c.id)
+                        if (cached != null) h.cover.setImageBitmap(cached)
+                        else viewLifecycleOwner.lifecycleScope.launch {
+                            val b = runCatching { Vault.thumb(requireContext().applicationContext, c) }.getOrNull()
+                            if (h.cover.tag == c.id && b != null) h.cover.setImageBitmap(b)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private inner class GridAdapter : RecyclerView.Adapter<GridAdapter.VH>() {
+        private var items: List<VaultItem> = emptyList()
+
+        @android.annotation.SuppressLint("NotifyDataSetChanged")
+        fun submit(list: List<VaultItem>) { items = list; notifyDataSetChanged() }
 
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
             val icon: TextView = v.findViewById(R.id.cellIcon)
@@ -426,7 +525,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
             val check: View = v.findViewById(R.id.cellCheck)
         }
 
-        override fun getItemCount() = cells.size
+        override fun getItemCount() = items.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_vault, parent, false)
@@ -436,59 +535,168 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
         }
 
         override fun onBindViewHolder(h: VH, position: Int, payloads: MutableList<Any>) {
-            if (payloads.contains("sel")) bindSelection(h, cells[position]) else onBindViewHolder(h, position)
+            if (payloads.contains("sel")) bindSelection(h, items[position]) else onBindViewHolder(h, position)
         }
 
-        private fun bindSelection(h: VH, cell: Cell) {
-            val on = cell is Cell.File && cell.item.id in selected
+        private fun bindSelection(h: VH, item: VaultItem) {
+            val on = item.id in selected
             h.sel.visibility = if (on) View.VISIBLE else View.GONE
             h.check.visibility = if (on) View.VISIBLE else View.GONE
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
-            val cell = cells[position]
-            h.itemView.setOnClickListener { onCellClick(cell) }
-            h.itemView.setOnLongClickListener { onCellLongClick(cell); true }
-            bindSelection(h, cell)
+            val it = items[position]
+            h.itemView.setOnClickListener { _ -> if (selected.isNotEmpty()) toggle(it.id) else open(it) }
+            h.itemView.setOnLongClickListener { _ -> toggle(it.id); true }
+            bindSelection(h, it)
             h.thumb.setImageDrawable(null)
-            when (cell) {
-                is Cell.Folder -> {
-                    h.thumb.tag = null
-                    h.icon.text = "📁"
-                    h.name.text = "${cell.name} (${cell.count})"
-                    h.badge.visibility = View.GONE
-                }
-                is Cell.File -> {
-                    val it = cell.item
-                    h.icon.text = when (it.category) {
-                        Category.VIDEO -> "🎬"; Category.AUDIO -> "🎵"; Category.IMAGE -> "🖼️"
-                        Category.DOCUMENT -> "📄"; Category.ARCHIVE -> "🗜️"; Category.APP -> "📦"; else -> "📁"
-                    }.let { e -> if (it.category == Category.OTHER) "📎" else e }
-                    h.name.text = it.name
-                    val badge = if (it.durationMs > 0) formatDuration(it.durationMs) else ""
-                    h.badge.text = badge
-                    h.badge.visibility = if (badge.isEmpty()) View.GONE else View.VISIBLE
-                    h.thumb.tag = it.id
-                    if (it.hasThumb) {
-                        val cached = Vault.thumbCache.get(it.id)
-                        if (cached != null) h.thumb.setImageBitmap(cached)
-                        else viewLifecycleOwner.lifecycleScope.launch {
-                            val bmp = runCatching { Vault.thumb(requireContext().applicationContext, it) }.getOrNull()
-                            if (h.thumb.tag == it.id && bmp != null) h.thumb.setImageBitmap(bmp)
-                        }
-                    }
+            h.icon.text = when (it.type) {
+                VaultType.PHOTOS -> "🖼️"; VaultType.VIDEOS -> "🎬"; VaultType.AUDIO -> "🎵"
+                VaultType.DOCUMENTS -> if (it.isPdf) "📕" else "📄"
+                VaultType.OTHER -> when (it.category) { Category.ARCHIVE -> "🗜️"; Category.APP -> "📦"; else -> "📎" }
+            }
+            h.name.text = it.name
+            val badge = when {
+                it.durationMs > 0 -> formatDuration(it.durationMs)
+                it.type == VaultType.DOCUMENTS || it.type == VaultType.OTHER ->
+                    it.name.substringAfterLast('.', "").uppercase(Locale.ROOT).take(5)
+                else -> ""
+            }
+            h.badge.text = badge
+            h.badge.visibility = if (badge.isEmpty()) View.GONE else View.VISIBLE
+            h.thumb.tag = it.id
+            if (it.hasThumb) {
+                val cached = Vault.thumbCache.get(it.id)
+                if (cached != null) h.thumb.setImageBitmap(cached)
+                else viewLifecycleOwner.lifecycleScope.launch {
+                    val bmp = runCatching { Vault.thumb(requireContext().applicationContext, it) }.getOrNull()
+                    if (h.thumb.tag == it.id && bmp != null) h.thumb.setImageBitmap(bmp)
                 }
             }
         }
     }
 
+    // ---------------------------------------------------------------- albums
+
+    private fun newAlbum(addItems: List<VaultItem> = emptyList()) {
+        askText("New album", "Album name", password = false) { name ->
+            val n = name.trim().take(40)
+            if (n.isEmpty()) "Type a name" else {
+                val c = requireContext().applicationContext
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val a = Vault.createAlbum(c, n)
+                    if (addItems.isNotEmpty()) {
+                        Vault.setAlbum(c, addItems.map { it.id }, a.id)
+                        clearSelection()
+                        toast("Added ${addItems.size} item(s) to “$n”")
+                    } else toast("Album “$n” created. Select files (long-press) → Album to add them; the cover is chosen the same way.")
+                }
+                null
+            }
+        }
+    }
+
+    private fun albumMenu(a: VaultAlbum) {
+        val c = requireContext().applicationContext
+        val count = Vault.items.value.count { it.album == a.id }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(a.name)
+            .setItems(arrayOf("Open", "Rename album", "Delete album")) { _, w ->
+                when (w) {
+                    0 -> { album = a.id; clearSelection(); renderContent() }
+                    1 -> askText("Rename album", "Album name", password = false, initial = a.name) { new ->
+                        val n = new.trim().take(40)
+                        if (n.isEmpty()) "Type a name" else { viewLifecycleOwner.lifecycleScope.launch { Vault.renameAlbum(c, a.id, n) }; null }
+                    }
+                    else -> if (count == 0) {
+                        viewLifecycleOwner.lifecycleScope.launch { Vault.deleteAlbum(c, a.id, deleteFiles = false) }
+                    } else MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Delete “${a.name}”?")
+                        .setMessage("The album has $count file(s). Delete them too, or move them back to “All”?")
+                        .setPositiveButton("Move back to All") { _, _ ->
+                            viewLifecycleOwner.lifecycleScope.launch { Vault.deleteAlbum(c, a.id, deleteFiles = false); toast("Album deleted, files kept") }
+                        }
+                        .setNegativeButton("Delete files too") { _, _ ->
+                            viewLifecycleOwner.lifecycleScope.launch { Vault.deleteAlbum(c, a.id, deleteFiles = true); toast("Album and $count file(s) deleted") }
+                        }
+                        .setNeutralButton("Cancel", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    /** Selection → Album: Add to / Move to / Remove from album, Set as cover, Rename / Delete album. */
+    private fun albumActions(items: List<VaultItem>) {
+        if (items.isEmpty()) return
+        val c = requireContext().applicationContext
+        val inAlbum = items.any { it.album.isNotEmpty() }
+        val current = Vault.albums.value.firstOrNull { it.id == album }
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options += (if (inAlbum) "Move to album…" else "Add to album…") to { chooseAlbum(items) }
+        if (inAlbum) options += "Remove from album" to {
+            viewLifecycleOwner.lifecycleScope.launch { Vault.setAlbum(c, items.map { it.id }, ""); clearSelection(); toast("Removed from album") }
+        }
+        if (items.size == 1 && items[0].hasThumb && items[0].album.isNotEmpty()) options += "Set as album cover" to {
+            viewLifecycleOwner.lifecycleScope.launch { Vault.setCover(c, items[0].album, items[0].id); clearSelection(); toast("Cover changed") }
+        }
+        if (current != null) {
+            options += "Rename album" to { albumMenuRename(current) }
+            options += "Delete album" to { albumMenu(current) }
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("${items.size} selected")
+            .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }
+            .show()
+    }
+
+    private fun albumMenuRename(a: VaultAlbum) {
+        val c = requireContext().applicationContext
+        askText("Rename album", "Album name", password = false, initial = a.name) { new ->
+            val n = new.trim().take(40)
+            if (n.isEmpty()) "Type a name" else { viewLifecycleOwner.lifecycleScope.launch { Vault.renameAlbum(c, a.id, n) }; null }
+        }
+    }
+
+    private fun chooseAlbum(items: List<VaultItem>) {
+        val albums = sortedAlbums()
+        val labels = (listOf("＋ New album…") + albums.map { it.name }).toTypedArray()
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Album for ${items.size} file(s)")
+            .setItems(labels) { _, w ->
+                if (w == 0) newAlbum(items) else {
+                    val a = albums[w - 1]
+                    val c = requireContext().applicationContext
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        Vault.setAlbum(c, items.map { it.id }, a.id); clearSelection(); toast("Moved ${items.size} item(s) to “${a.name}”")
+                    }
+                }
+            }
+            .show()
+    }
+
     // ---------------------------------------------------------------- actions
 
     private fun chooseSort() {
+        val labels = arrayOf(
+            "Files: date (newest first)", "Files: size (largest first)", "Files: name (A–Z)",
+            "Albums: name (A–Z)", "Albums: date (newest first)",
+        )
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Sort by")
-            .setSingleChoiceItems(arrayOf("Date (newest first)", "Size (largest first)", "Name (A–Z)"), sort) { d, w ->
-                sort = w; d.dismiss(); renderContent()
+            .setTitle("Sort")
+            .setItems(labels) { _, w ->
+                if (w <= 2) sort = w else albumSort = w - 3
+                renderContent()
+            }
+            .show()
+    }
+
+    private fun importMenu() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Move into Private")
+            .setItems(arrayOf("🖼️  Photos & videos from gallery", "📄  Files (documents, music, any type)")) { _, w ->
+                if (w == 0) launchExternal { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+                else launchExternal { pickFiles.launch(arrayOf("*/*")) }
             }
             .show()
     }
@@ -496,8 +704,9 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
     private fun moreMenu() {
         val c = requireContext()
         val options = mutableListOf<Pair<String, () -> Unit>>(
-            "Import from gallery" to { importFromGallery() },
-            "New folder" to { newFolder() },
+            "Move photos & videos from gallery" to { launchExternal { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } },
+            "Move files (any type)" to { launchExternal { pickFiles.launch(arrayOf("*/*")) } },
+            "New album" to { newAlbum() },
             "Backup vault (password .zip)" to { startBackup() },
             "Restore vault" to { launchExternal { openBackup.launch(arrayOf("application/zip", "application/octet-stream")) } },
             "Change PIN" to { askNewPin("New PIN") { VaultLock.changePin(c, it); toast("PIN changed") } },
@@ -513,60 +722,13 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
             info("About Private",
                 "• Files are encrypted (AES-256-GCM, key protected by the Android Keystore) and stored only inside VDM.\n" +
                     "• They never appear in Gallery, Files or other apps. Screenshots are blocked here.\n" +
+                    "• Albums are kept in the encrypted vault index too, never in public storage.\n" +
                     "• Private locks when you leave the app and after 1 minute without use.\n\n" +
                     getString(R.string.vault_warning))
         }
         options += "Lock now" to { VaultLock.lock() }
         MaterialAlertDialogBuilder(c)
             .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }
-            .show()
-    }
-
-    private fun newFolder(then: ((String) -> Unit)? = null) {
-        askText("New folder", "Folder name", password = false) { name ->
-            val n = name.trim().take(40)
-            if (n.isEmpty()) "Type a name" else {
-                viewLifecycleOwner.lifecycleScope.launch { Vault.createFolder(requireContext().applicationContext, n); then?.invoke(n) }
-                null
-            }
-        }
-    }
-
-    private fun folderMenu(name: String) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(name)
-            .setItems(arrayOf("Open", "Rename", "Delete folder (files stay in Private)")) { _, w ->
-                val c = requireContext().applicationContext
-                when (w) {
-                    0 -> { folder = name; render() }
-                    1 -> askText("Rename folder", "Folder name", password = false, initial = name) { new ->
-                        val n = new.trim().take(40)
-                        if (n.isEmpty()) "Type a name" else { viewLifecycleOwner.lifecycleScope.launch { Vault.renameFolder(c, name, n) }; null }
-                    }
-                    else -> viewLifecycleOwner.lifecycleScope.launch { Vault.deleteFolder(c, name) }
-                }
-            }
-            .show()
-    }
-
-    private fun chooseFolder(items: List<VaultItem>) {
-        if (items.isEmpty()) return
-        val folders = Vault.folders.value
-        val labels = (listOf("＋ New folder…", "Main view (no folder)") + folders).toTypedArray()
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Move ${items.size} file(s) to")
-            .setItems(labels) { _, w ->
-                val c = requireContext().applicationContext
-                val move = { f: String ->
-                    viewLifecycleOwner.lifecycleScope.launch { Vault.moveToFolder(c, items.map { it.id }, f); clearSelection() }
-                    Unit
-                }
-                when (w) {
-                    0 -> newFolder { move(it) }
-                    1 -> move("")
-                    else -> move(folders[w - 2])
-                }
-            }
             .show()
     }
 
@@ -583,11 +745,13 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
             .show()
     }
 
+    /** "Move out": back to the folder each file came from (DCIM, Pictures, Movies, Download/VDM …). */
     private fun moveOut(items: List<VaultItem>) {
         if (items.isEmpty()) return
+        val where = items.map { Vault.moveOutDir(it) }.distinct()
         MaterialAlertDialogBuilder(requireContext())
             .setTitle("Move ${items.size} file(s) out?")
-            .setMessage("They go back to Download/${Storage.ROOT} and are visible in Gallery, Files and the Play tab again.")
+            .setMessage("They go back to ${if (where.size == 1) where[0] else "their original folders"} and are visible in Gallery and Files again.")
             .setPositiveButton("Move out") { _, _ ->
                 busy("Moving out…") { progress ->
                     var done = 0
@@ -596,7 +760,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
                         Vault.moveOut(requireContext().applicationContext, it); done++
                     }
                     clearSelection()
-                    "Moved $done file(s) to Download/${Storage.ROOT}"
+                    "Moved $done item(s) out of Private"
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -632,54 +796,103 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
         }
     }
 
-    // ---------------------------------------------------------------- import from gallery
+    // ---------------------------------------------------------------- real "move" from the gallery / files
 
-    private fun importFromGallery() {
-        launchExternal { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
-    }
+    private fun movedText(n: Int) = if (n == 1) "Moved 1 item to Private" else "Moved $n items to Private"
 
-    private fun importUris(uris: List<Uri>) {
+    /**
+     * Copies + encrypts each file into the vault, checks the encrypted copy (size + it decrypts), and only then
+     * removes the originals: gallery items through Android's MediaStore, other files through their provider.
+     */
+    private fun moveIntoVault(uris: List<Uri>, fromGallery: Boolean) {
         val c = requireContext().applicationContext
-        val imported = mutableListOf<Uri>()
-        busy("Importing…") { progress ->
+        val moved = mutableListOf<Uri>()
+        val target = album
+        busy("Moving to Private…") { progress ->
+            var failed = 0
             uris.forEachIndexed { i, uri ->
-                progress("Importing ${i + 1} of ${uris.size}…")
-                val mime = c.contentResolver.getType(uri) ?: "application/octet-stream"
-                val name = displayName(c, uri) ?: "file-${System.currentTimeMillis()}.${mime.substringAfter('/')}"
-                val cat = Detector.categoryOf(mime, name)
-                runCatching { Vault.addUri(c, uri, name, mime, cat) }.onSuccess { imported += uri }
+                progress("Moving ${i + 1} of ${uris.size} to Private…")
+                val name = displayName(c, uri) ?: "file-${System.currentTimeMillis()}"
+                val mime = c.contentResolver.getType(uri)?.takeIf { it != "application/octet-stream" }
+                    ?: Detector.mimeFromExt(name.substringAfterLast('.', "").lowercase(Locale.ROOT)) ?: "application/octet-stream"
+                val media = toMediaStoreUri(c, uri)
+                val origin = media?.let { Storage.relativeDirOf(c, it) } ?: ""
+                val cat = VaultType.categoryOf(VaultType.of(mime, name), Detector.categoryOf(mime, name))
+                runCatching { Vault.addUri(c, uri, name, mime, cat, origin) }
+                    .onSuccess { item ->
+                        moved += uri
+                        if (target != null) Vault.setAlbum(c, listOf(item.id), target)
+                    }
+                    .onFailure { failed++ }
             }
-            if (imported.isNotEmpty()) offerDeleteOriginals(imported)
-            "Imported ${imported.size} of ${uris.size} file(s) into Private"
+            if (moved.isEmpty()) return@busy "Nothing was moved${if (failed > 0) " — $failed file(s) could not be copied" else ""}."
+            pendingMovedCount = moved.size
+            if (fromGallery) removeGalleryOriginals(moved) else removeDocumentOriginals(moved)
+            if (failed > 0) "$failed file(s) could not be copied and stay where they were." else null
         }
     }
 
-    private fun offerDeleteOriginals(uris: List<Uri>) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete the originals?")
-            .setMessage("The ${uris.size} file(s) are now in Private. Delete the originals so they no longer appear in your gallery?")
-            .setPositiveButton("Delete originals") { _, _ -> deleteOriginals(uris) }
-            .setNegativeButton("Keep", null)
-            .show()
-    }
-
-    /** Photo picker uris -> MediaStore uris, then Android's own "Allow VDM to delete?" (createDeleteRequest). */
-    private fun deleteOriginals(uris: List<Uri>) {
+    /** Files picked with the file chooser: delete through their provider; else they stay where they were. */
+    private fun removeDocumentOriginals(uris: List<Uri>) {
         val c = requireContext()
-        val media = uris.mapNotNull { toMediaStoreUri(c, it) }
-        if (Build.VERSION.SDK_INT >= 30 && media.isNotEmpty()) {
-            runCatching {
-                val pi = MediaStore.createDeleteRequest(c.contentResolver, media)
-                launchExternal { deleteRequest.launch(IntentSenderRequest.Builder(pi.intentSender).build()) }
-            }.onSuccess { return }
-        }
-        val deleted = uris.count { u ->
+        val gone = uris.count { u ->
             runCatching {
                 if (DocumentsContract.isDocumentUri(c, u)) DocumentsContract.deleteDocument(c.contentResolver, u)
                 else c.contentResolver.delete(u, null, null) > 0
             }.getOrDefault(false)
         }
-        toast(if (deleted == uris.size) "Originals deleted" else "Some originals could not be deleted — delete them in your Gallery app")
+        // Files that are also in the gallery (MediaStore) can still be removed the gallery way
+        val left = uris.filter { u -> runCatching { c.contentResolver.openInputStream(u)?.close(); true }.getOrDefault(false) }
+        val mediaLeft = left.mapNotNull { toMediaStoreUri(c, it) }
+        when {
+            gone == uris.size -> toast(movedText(uris.size))
+            mediaLeft.isNotEmpty() -> removeGalleryOriginals(left)
+            else -> toast("Moved to Private. The original is still in its folder.")
+        }
+    }
+
+    /**
+     * Android 12+: with "Media management" access, createDeleteRequest finishes without asking.
+     * Without it (or Android 11): ONE system confirmation for all selected files. Android 10 and lower: direct delete.
+     */
+    private fun removeGalleryOriginals(uris: List<Uri>) {
+        val c = requireContext()
+        val media = uris.mapNotNull { toMediaStoreUri(c, it) }
+        if (media.isEmpty()) { toast("Moved to Private. The original is still in your gallery."); return }
+        pendingDelete = media
+        if (Build.VERSION.SDK_INT < 30) {
+            val gone = media.count { runCatching { c.contentResolver.delete(it, null, null) > 0 }.getOrDefault(false) }
+            toast(if (gone == media.size) movedText(pendingMovedCount) else "Moved to Private. The original is still in your gallery.")
+            return
+        }
+        val prefs = c.getSharedPreferences("vault", Context.MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 31 && !MediaStore.canManageMedia(c) && !prefs.getBoolean("askedManageMedia", false)) {
+            prefs.edit().putBoolean("askedManageMedia", true).apply()
+            MaterialAlertDialogBuilder(c)
+                .setTitle("Move without asking every time?")
+                .setMessage("Allow VDM to move files out of your gallery without asking every time.\n\n" +
+                    "Android opens “Media management apps”: turn VDM on, then come back.")
+                .setPositiveButton("Allow") { _, _ ->
+                    launchExternal {
+                        manageMediaSettings.launch(Intent(android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${c.packageName}")))
+                    }
+                }
+                .setNegativeButton("Not now") { _, _ -> requestDelete(media) }
+                .setCancelable(false)
+                .show()
+            return
+        }
+        requestDelete(media)
+    }
+
+    private fun requestDelete(media: List<Uri>) {
+        if (media.isEmpty()) return
+        if (Build.VERSION.SDK_INT < 30) return
+        val c = requireContext()
+        runCatching {
+            val pi = MediaStore.createDeleteRequest(c.contentResolver, media)
+            launchExternal { deleteRequest.launch(IntentSenderRequest.Builder(pi.intentSender).build()) }
+        }.onFailure { toast("Moved to Private. The original is still in your gallery.") }
     }
 
     private fun toMediaStoreUri(c: Context, uri: Uri): Uri? {
@@ -707,7 +920,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
 
     private fun startBackup() {
         if (Vault.items.value.isEmpty()) { toast("Private is empty — nothing to back up"); return }
-        askPassword("Backup vault", "Choose a password for the backup .zip (at least 6 characters). You need it to restore.", confirm = true) { pw ->
+        askPassword("Backup vault", "Choose a password for the backup .zip (at least 6 characters). You need it to restore. Albums are included.", confirm = true) { pw ->
             pendingBackupPassword = pw
             val name = "VDM-private-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".zip"
             launchExternal { createBackup.launch(name) }
@@ -852,7 +1065,7 @@ class VaultFragment : Fragment(R.layout.fragment_vault) {
     private fun toast(s: String) { context?.let { Toast.makeText(it, s, Toast.LENGTH_LONG).show() } }
 }
 
-/** "Move to Private" from any finished download (long-press menu). */
+/** "Move to Private" from any finished download (🔒 button or long-press): a real move, no questions. */
 object VaultActions {
     fun moveDownload(activity: Activity, item: DownloadItem) {
         val uri = item.fileUri?.let(Uri::parse) ?: return
@@ -865,30 +1078,24 @@ object VaultActions {
                 .show()
             return
         }
-        MaterialAlertDialogBuilder(activity)
-            .setTitle("Move to Private?")
-            .setMessage("“${item.title}” is encrypted into Private and removed from Download/${Storage.ROOT}, Gallery and the Play tab.")
-            .setPositiveButton("Move") { _, _ ->
-                val app = activity.applicationContext as App
-                Toast.makeText(app, "Moving to Private…", Toast.LENGTH_SHORT).show()
-                app.appScope.launch(Dispatchers.Main) {
-                    val result = runCatching {
-                        val mime = item.mime ?: app.contentResolver.getType(uri) ?: "application/octet-stream"
-                        val name = withContext(Dispatchers.IO) {
-                            runCatching {
-                                app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                            }.getOrNull()
-                        } ?: item.title
-                        Vault.addUri(app, uri, name, mime, item.category)
-                        withContext(Dispatchers.IO) { runCatching { app.contentResolver.delete(uri, null, null) } }
-                        DownloadStore.remove(item.id)
-                    }
-                    Toast.makeText(app, if (result.isSuccess) "Moved to Private" else "Could not move: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+        val app = activity.applicationContext as App
+        Toast.makeText(app, "Moving to Private…", Toast.LENGTH_SHORT).show()
+        app.appScope.launch(Dispatchers.Main) {
+            val result = runCatching {
+                val mime = item.mime ?: app.contentResolver.getType(uri) ?: "application/octet-stream"
+                val (name, origin) = withContext(Dispatchers.IO) {
+                    val n = runCatching {
+                        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    }.getOrNull() ?: item.title
+                    n to (Storage.relativeDirOf(app, uri) ?: "${android.os.Environment.DIRECTORY_DOWNLOADS}/${Storage.ROOT}/${item.category.folder}")
                 }
+                // VDM saved this file itself, so it may delete the original right after the checked copy exists
+                Vault.addUri(app, uri, name, mime, item.category, origin)
+                withContext(Dispatchers.IO) { runCatching { app.contentResolver.delete(uri, null, null) } }
+                DownloadStore.remove(item.id)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            Toast.makeText(app, if (result.isSuccess) "Moved 1 item to Private" else "Could not move: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+        }
     }
 }
-

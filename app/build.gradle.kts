@@ -13,8 +13,8 @@ android {
         applicationId = "com.swiftload.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "3.0.0"
+        versionCode = 8
+        versionName = "3.1.0"
     }
 
     // One APK per phone CPU type keeps the file small (yt-dlp + Python + FFmpeg are bundled).
@@ -79,9 +79,11 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // real JSON in JVM unit tests (Android's is only a stub there)
 
     // Private vault: fingerprint unlock, auto-lock when the app goes to the background, password-protected backup .zip
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.viewpager2:viewpager2:1.1.0") // swipe between photos in the vault viewer
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("net.lingala.zip4j:zip4j:2.11.5")
 
