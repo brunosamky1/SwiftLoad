@@ -53,7 +53,7 @@ class CleanerActivity : AppCompatActivity() {
             else ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
                 PackageManager.PERMISSION_GRANTED
 
-        /** Opens Android's "All files access" screen for VidSaver (Android 11+). */
+        /** Opens Android's "All files access" screen for VDM (Android 11+). */
         fun openAllFilesAccess(context: Context) {
             if (Build.VERSION.SDK_INT < 30) return
             runCatching {
@@ -140,10 +140,10 @@ class CleanerActivity : AppCompatActivity() {
             .setTitle("Allow access to all files?")
             .setMessage(
                 "To find junk on your phone (thumbnails, old APK files, temporary files, empty folders, " +
-                    "large and duplicate files) VidSaver needs “All files access”.\n\n" +
+                    "large and duplicate files) VDM needs “All files access”.\n\n" +
                     "• Nothing is deleted without your confirmation.\n" +
                     "• Nothing is uploaded — the scan runs only on your phone.\n\n" +
-                    "Without it, VidSaver can only check its own cache and the trash (limited mode)."
+                    "Without it, VDM can only check its own cache and the trash (limited mode)."
             )
             .setPositiveButton("Allow") { _, _ -> waitingForSettings = true; openAllFilesAccess(this) }
             .setNegativeButton("Limited mode") { _, _ -> startScan() }

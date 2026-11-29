@@ -19,6 +19,11 @@ import com.google.common.util.concurrent.ListenableFuture
  */
 class PlaybackService : MediaSessionService() {
 
+    companion object {
+        /** True while music plays (no interstitial ads during playback). */
+        @Volatile var isPlaying = false
+    }
+
     private var session: MediaSession? = null
 
     @OptIn(UnstableApi::class)
@@ -31,6 +36,9 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
             .build()
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+        })
         val openPlayer = PendingIntent.getActivity(
             this, 0,
             Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_MUSIC, true),
@@ -68,6 +76,7 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        isPlaying = false
         super.onDestroy()
     }
 }

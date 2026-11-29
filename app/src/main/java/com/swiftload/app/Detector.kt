@@ -20,7 +20,7 @@ import java.util.Locale
 /**
  * Works out WHAT a link is, so the app can choose how to download it:
  *  - a direct file (mp4, mp3, pdf, zip, apk, jpg …)  -> fast multi-connection downloader
- *  - a web page with media (YouTube, TikTok, Instagram, Facebook, X, Vimeo … 1000+ sites) -> yt-dlp
+ *  - a web page with media (TikTok, Instagram, Facebook, X, Vimeo … 1000+ sites) -> yt-dlp
  */
 object Detector {
 
@@ -37,7 +37,7 @@ object Detector {
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
 
     private val MEDIA_HOSTS = listOf(
-        "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
+        "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
         "twitter.com", "x.com", "vimeo.com", "dailymotion.com", "soundcloud.com", "reddit.com",
         "twitch.tv", "pinterest.com", "pin.it", "threads.net", "bilibili.com", "snapchat.com",
         "likee.video", "audiomack.com", "mixcloud.com", "bandcamp.com", "boomplay.com",
@@ -45,7 +45,7 @@ object Detector {
 
     private val URL_REGEX = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
 
-    /** Pulls the first link out of shared text like "Watch this! https://youtu.be/abc via @app". */
+    /** Pulls the first link out of shared text like "Watch this! https://vm.tiktok.com/abc via @app". */
     fun extractUrl(text: String?): String? {
         if (text.isNullOrBlank()) return null
         val m = URL_REGEX.find(text) ?: run {
@@ -56,10 +56,6 @@ object Detector {
         return m.value.trimEnd('.', ',', ')', ']', '!', '?', ';')
     }
 
-    fun isYoutube(url: String): Boolean {
-        val host = Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return false
-        return host.endsWith("youtube.com") || host == "youtu.be" || host.endsWith("youtube-nocookie.com")
-    }
 
     fun isKnownMediaSite(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase(Locale.ROOT)?.removePrefix("www.")?.removePrefix("m.") ?: return false
@@ -118,19 +114,19 @@ object Detector {
 
     // ---------------- real video title ----------------
 
-    /** True for the temporary names used until the real title is known ("YouTube video", "TikTok MP3"). */
+    /** True for the temporary names used until the real title is known ("TikTok video", "TikTok MP3"). */
     fun isPlaceholderTitle(title: String) = title.endsWith(" video") || title.endsWith(" MP3")
 
     /** Real title + thumbnail picture of a video page; either can be null. */
     data class PageInfo(val title: String?, val thumbnailUrl: String?)
 
     /**
-     * Finds the real title and thumbnail of a video page (e.g. the YouTube video) quickly, without yt-dlp.
+     * Finds the real title and thumbnail of a video page quickly, without yt-dlp.
      * Never throws; fields are null if nothing is found within [timeoutMs].
      */
     suspend fun fetchInfo(url: String, timeoutMs: Long = 8_000): PageInfo {
         val fallback = PageInfo(null, null)
-        if (Blocklist.isBlocked(url)) return fallback // YouTube is not supported: never contacted
+        if (Blocklist.isBlocked(url)) return fallback // blocked (YouTube): never contacted
         return try {
             // Runs on a detached IO job so a stuck network read can't hold the caller past the timeout.
             val job = CoroutineScope(Dispatchers.IO).async { runCatching { fetchInfoBlocking(url) }.getOrNull() }

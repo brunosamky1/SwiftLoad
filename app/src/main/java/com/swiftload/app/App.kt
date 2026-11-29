@@ -24,10 +24,13 @@ class App : Application(), ImageLoaderFactory {
         super.onCreate()
         Settings.applyTheme(this) // dark by default
         DownloadStore.init(this)
+        VaultLock.init(this)   // Private vault: auto-lock + wipes leftover decrypted temp files
+        Ads.init(this)         // AdMob starts after the UMP consent step in MainActivity
+        NetworkWatch.init(this) // "Can't reach site" auto-retry on network / VPN change, "VPN on" chip
         DownloadService.createChannels(this)
         removeOldYoutubeLogin()
         // Warm up yt-dlp in the background so the first video download starts faster.
-        // and fetch the newest yt-dlp (the copy inside the APK is old and YouTube changes often).
+        // and fetch the newest yt-dlp (the copy inside the APK is old and sites change often).
         appScope.launch {
             runCatching { Engine.ensureReady(this@App) }
             Engine.autoUpdateIfNeeded(this@App)

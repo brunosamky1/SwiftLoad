@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Home tab: header, link bar, "Download from" site buttons, running downloads, banner ad at the bottom -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -8,20 +9,62 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="18dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="8dp">
+        android:paddingStart="20dp"
+        android:paddingEnd="12dp">
 
-        <TextView
+        <FrameLayout
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/logo_tile">
+
+            <ImageView
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_gravity="center"
+                android:contentDescription="VDM"
+                android:src="@drawable/ic_nav_download"
+                app:tint="@color/on_brand" />
+        </FrameLayout>
+
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:text="@string/app_name"
-            android:textColor="@color/text_primary"
-            android:textSize="30sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/app_name"
+                android:textColor="@color/text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Fast Video Downloader"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Shown while a VPN is active, so the user knows downloads go through it (VDM has no VPN of its own) -->
+        <com.google.android.material.chip.Chip
+            android:id="@+id/vpnChip"
+            style="@style/Widget.Material3.Chip.Assist"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="false"
+            android:text="VPN on"
+            android:textSize="12sp"
+            android:visibility="gone"
+            app:chipIcon="@drawable/ic_nav_lock"
+            app:chipIconSize="14dp"
+            app:chipIconTint="@color/success" />
 
         <!-- Queue: running, waiting and scheduled downloads (drag to reorder) -->
         <com.google.android.material.button.MaterialButton
@@ -33,17 +76,27 @@
             android:visibility="gone" />
     </LinearLayout>
 
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="14dp"
+        android:labelFor="@id/input"
+        android:text="Paste a video or file link"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp" />
+
     <!-- Link / search bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="56dp"
         android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="8dp"
         android:background="@drawable/input_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="14dp"
-        android:paddingEnd="4dp">
+        android:paddingEnd="6dp">
 
         <EditText
             android:id="@+id/input"
@@ -52,9 +105,9 @@
             android:layout_weight="1"
             android:background="@android:color/transparent"
             android:hint="@string/url_hint"
-            android:imeOptions="actionSearch"
+            android:imeOptions="actionGo"
             android:importantForAutofill="no"
-            android:inputType="text"
+            android:inputType="textUri"
             android:singleLine="true"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary"
@@ -83,82 +136,23 @@
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:minWidth="0dp"
-            android:paddingHorizontal="18dp"
-            android:text="@string/go"
+            android:paddingHorizontal="16dp"
+            android:text="@string/download"
             android:textStyle="bold"
             app:cornerRadius="12dp" />
     </LinearLayout>
 
-    <com.google.android.material.tabs.TabLayout
-        android:id="@+id/tabs"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:background="@android:color/transparent"
-        app:tabIndicatorColor="@color/brand"
-        app:tabIndicatorFullWidth="false"
-        app:tabMode="fixed"
-        app:tabSelectedTextColor="@color/brand"
-        app:tabTextColor="@color/text_secondary">
-
-        <com.google.android.material.tabs.TabItem
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Search" />
-
-        <com.google.android.material.tabs.TabItem
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Music" />
-
-        <com.google.android.material.tabs.TabItem
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="More" />
-    </com.google.android.material.tabs.TabLayout>
-
-    <FrameLayout
+    <!-- "Download from" site grid, then running downloads -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp" />
 
-        <!-- Active downloads first, then search results or the site grid -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/list"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp" />
-
-        <LinearLayout
-            android:id="@+id/statusBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:padding="32dp">
-
-            <ProgressBar
-                android:id="@+id/spinner"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginBottom="12dp"
-                android:indeterminateTint="@color/brand"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/statusText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:textColor="@color/text_secondary"
-                android:textSize="15sp" />
-        </LinearLayout>
-    </FrameLayout>
-
-    <!-- AdsProvider slot (empty until an ad SDK is added) -->
+    <!-- AdMob adaptive banner (hidden until an ad loads) -->
     <FrameLayout
         android:id="@+id/adSlot"
         android:layout_width="match_parent"

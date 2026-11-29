@@ -38,7 +38,7 @@
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
-    <!-- Thumbnail + real video title (e.g. the YouTube video name), shown above the Video/MP3 buttons -->
+    <!-- Thumbnail + real video title (e.g. the TikTok video name), shown above the Video/MP3 buttons -->
     <LinearLayout
         android:id="@+id/videoInfo"
         android:layout_width="match_parent"
@@ -93,6 +93,15 @@
             android:textColor="@color/brand"
             app:strokeColor="@color/brand" />
 
+        <!-- Encrypted into the Private vault; never appears in Downloads or Gallery -->
+        <Button
+            android:id="@+id/btnPrivate"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="🔒  Download to Private" />
+
         <!-- Tonight (night bundle) / pick a time / when on Wi-Fi -->
         <Button
             android:id="@+id/btnLater"
@@ -112,10 +121,4 @@
         android:layout_marginTop="8dp"
         android:text="Cancel" />
 
-    <!-- AdsProvider slot (empty until an ad SDK is added) -->
-    <FrameLayout
-        android:id="@+id/adSlot"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:visibility="gone" />
 </LinearLayout>

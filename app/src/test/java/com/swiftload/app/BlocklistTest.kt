@@ -68,6 +68,28 @@ class BlocklistTest {
         assertFalse(Blocklist.isBlocked("   "))
     }
 
+    @Test fun everyRequiredDomainIsBlocked() {
+        val required = listOf(
+            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be",
+            "youtube-nocookie.com", "googlevideo.com", "rr5---sn-n4v7knll.googlevideo.com",
+            "ytimg.com", "i.ytimg.com", "youtubei.googleapis.com", "youtube.googleapis.com",
+        )
+        required.forEach { assertTrue("$it must be blocked", Blocklist.isBlocked("https://$it/x")) }
+    }
+
+    @Test fun otherSupportedSitesStayAllowed() {
+        listOf(
+            "https://www.tiktok.com/@a/video/1", "https://www.facebook.com/watch?v=1", "https://www.instagram.com/reel/x/",
+            "https://x.com/a/status/1", "https://www.threads.net/@a/post/x", "https://www.pinterest.com/pin/1/",
+            "https://vimeo.com/1", "https://www.dailymotion.com/video/x1", "https://soundcloud.com/a/b",
+            "https://likee.video/@a/video/1", "https://www.google.com/search?q=cats",
+        ).forEach { assertFalse("$it must be allowed", Blocklist.isBlocked(it)) }
+    }
+
+    @Test fun messageText() {
+        assertEquals("YouTube downloads are not supported.", Blocklist.MESSAGE)
+    }
+
     @Test fun hostParsing() {
         assertEquals("m.youtube.com", Blocklist.hostOf("https://M.YOUTUBE.COM/watch?v=1#t=3"))
         assertEquals("youtu.be", Blocklist.hostOf("youtu.be/xyz"))

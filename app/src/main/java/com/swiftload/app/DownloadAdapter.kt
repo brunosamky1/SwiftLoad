@@ -155,7 +155,8 @@ fun DownloadRowVH.bindStatus(it: DownloadItem) {
             }
             Status.FAILED -> {
                 h.progress.visibility = View.GONE
-                h.meta.text = "✗ ${it.error ?: "Failed"} — tap ↻ to retry"
+                h.meta.text = if (it.error == NetworkWatch.CANT_REACH) "✗ ${NetworkWatch.CANT_REACH} — tap for Retry / Copy link"
+                else "✗ ${it.error ?: "Failed"} — tap ↻ to retry"
                 h.meta.setTextColor(ContextCompat.getColor(ctx, R.color.error))
                 h.action.setImageResource(android.R.drawable.ic_menu_rotate)
             }
@@ -176,14 +177,16 @@ object ItemActions {
         when (item.status) {
             Status.RUNNING, Status.QUEUED -> DownloadService.cancel(activity, item.id)
             Status.DONE -> open(activity, item)
-            Status.FAILED, Status.CANCELLED -> retry(activity, item)
+            Status.FAILED -> if (item.error == NetworkWatch.CANT_REACH) NetworkWatch.showCantReach(activity, item.url) { retry(activity, item) } else retry(activity, item)
+            Status.CANCELLED -> retry(activity, item)
             Status.SCHEDULED -> showMenu(activity, item)
         }
     }
 
     private fun retry(activity: Activity, item: DownloadItem) {
         if (Blocklist.isBlocked(item.url)) { toast(activity, Blocklist.MESSAGE); return }
-        DownloadStore.update(item.id, persist = true) { it.copy(scheduleType = ScheduleType.NONE, scheduledAt = 0) }
+        // A manual retry also allows one more automatic retry on the next network change
+        DownloadStore.update(item.id, persist = true) { it.copy(scheduleType = ScheduleType.NONE, scheduledAt = 0, autoRetried = false) }
         DownloadService.start(activity, item.id)
     }
 
@@ -211,6 +214,7 @@ object ItemActions {
             options += "Open" to { open(activity, item) }
             options += "Open with other app" to { openWith(activity, item) }
             options += "Share file" to { share(activity, item) }
+            options += "🔒 Move to Private" to { VaultActions.moveDownload(activity, item) }
             options += "Rename" to { askRename(activity, item) }
             options += "Delete file" to { askDelete(activity, item) }
         }
@@ -285,7 +289,7 @@ object ItemActions {
             .show()
     }
 
-    /** Renames the real file in Download/SwiftLoad (Android 10+) and the list entry. */
+    /** Renames the real file in Download/VDM (Android 10+) and the list entry. */
     private fun rename(activity: Activity, item: DownloadItem, newName: String) {
         val clean = Storage.sanitize(newName)
         val uri = item.fileUri?.let(Uri::parse)
@@ -303,7 +307,7 @@ object ItemActions {
         if (ext.isEmpty() && item.mode == Mode.FILE) ext = item.title.substringAfterLast('.', "")
         val title = if (item.mode == Mode.FILE && ext.isNotEmpty()) "$clean.$ext" else clean
         DownloadStore.update(item.id, persist = true) { it.copy(title = title) }
-        toast(activity, if (renamedFile) "Renamed" else "Renamed in VidSaver (the file name could not be changed)")
+        toast(activity, if (renamedFile) "Renamed" else "Renamed in VDM (the file name could not be changed)")
     }
 
     private fun askDelete(activity: Activity, item: DownloadItem) {

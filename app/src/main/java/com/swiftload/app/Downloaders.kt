@@ -38,8 +38,8 @@ object Engine {
     private val updateMutex = Mutex()
 
     /**
-     * Downloads the newest yt-dlp (nightly = fastest YouTube fixes) so sites keep working after they change.
-     * The yt-dlp bundled inside the APK is old, so this matters a lot for YouTube.
+     * Downloads the newest yt-dlp (nightly = fastest site fixes) so sites keep working after they change.
+     * The yt-dlp bundled inside the APK is old, so this matters for sites that change often.
      */
     suspend fun update(context: Context): String = withContext(Dispatchers.IO) {
         ensureReady(context)

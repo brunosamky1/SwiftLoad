@@ -7,18 +7,20 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.WindowManager
 import android.widget.Toast
-import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.launch
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.launch
 
-/** One activity with three tabs (fragments): Download | Play | Settings. */
+/** One activity with four tabs (fragments): Home | Play | Private | Settings. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var bottomNav: BottomNavigationView
@@ -29,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private val tabs = linkedMapOf(
         R.id.nav_download to "download",
         R.id.nav_play to "play",
+        R.id.nav_private to "private",
         R.id.nav_settings to "settings",
     )
 
@@ -38,7 +41,7 @@ class MainActivity : AppCompatActivity() {
         bottomNav = findViewById(R.id.bottomNav)
 
         if (savedInstanceState == null) {
-            // Add all three once; switching tabs only shows/hides them, so each keeps its state.
+            // Add all tabs once; switching tabs only shows/hides them, so each keeps its state.
             val tx = supportFragmentManager.beginTransaction()
             tabs.forEach { (id, tag) ->
                 val f = newFragment(id)
@@ -50,12 +53,46 @@ class MainActivity : AppCompatActivity() {
         bottomNav.setOnItemSelectedListener { showTab(it.itemId); true }
         bottomNav.setOnItemReselectedListener { }
         if (intent?.getBooleanExtra(EXTRA_OPEN_PLAY, false) == true) bottomNav.selectedItemId = R.id.nav_play
+        updateSecure(bottomNav.selectedItemId)
 
         askPermissions()
         offerFolderMove()
+        Ads.gatherConsent(this)
+
+        // Back: other tabs go to Home first; on Home ask "Exit VDM?" (with a native ad)
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (bottomNav.selectedItemId != R.id.nav_download) bottomNav.selectedItemId = R.id.nav_download
+                else confirmExit()
+            }
+        })
     }
 
-    /** Once after the rename: ask before moving earlier downloads from Download/SwiftLoad to Download/VidSaver. */
+    private fun confirmExit() {
+        val v = layoutInflater.inflate(R.layout.dialog_exit, null)
+        val d = MaterialAlertDialogBuilder(this).setView(v).create()
+        Ads.bindNative(v.findViewById(R.id.exitAd), 0)
+        v.findViewById<android.view.View>(R.id.btnExitCancel).setOnClickListener { d.dismiss() }
+        v.findViewById<android.view.View>(R.id.btnExit).setOnClickListener { d.dismiss(); finish() }
+        d.show()
+    }
+
+    /** Private vault: no screenshots and a blank preview in recent apps while it is shown. */
+    private fun updateSecure(tabId: Int) {
+        if (tabId == R.id.nav_private) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    fun isPrivateTabShown() = ::bottomNav.isInitialized && bottomNav.selectedItemId == R.id.nav_private
+
+    fun openPrivateTab() { bottomNav.selectedItemId = R.id.nav_private }
+
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        VaultLock.touch() // the vault's 1-minute auto-lock counts from the last touch
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /** Once after the rename: ask before moving earlier downloads from Download/SwiftLoad or Download/VidSaver to Download/VDM. */
     private fun offerFolderMove() {
         if (Settings.folderMoveAsked(this)) return
         lifecycleScope.launch {
@@ -63,10 +100,10 @@ class MainActivity : AppCompatActivity() {
             if (old.isEmpty()) { Settings.setFolderMoveAsked(this@MainActivity); return@launch }
             if (isFinishing) return@launch
             MaterialAlertDialogBuilder(this@MainActivity)
-                .setTitle("SwiftLoad is now VidSaver")
+                .setTitle("The app is now called VDM")
                 .setMessage(
                     "New downloads are saved in Download/${Storage.ROOT}.\n\n" +
-                        "Move your ${old.size} earlier download(s) from Download/${Storage.OLD_ROOT} there too?\n\n" +
+                        "Move your ${old.size} earlier download(s) there too?\n\n" +
                         "Either way they stay in the Play tab."
                 )
                 .setPositiveButton("Move") { _, _ ->
@@ -89,11 +126,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun newFragment(id: Int): Fragment = when (id) {
         R.id.nav_play -> LibraryFragment()
+        R.id.nav_private -> VaultFragment()
         R.id.nav_settings -> SettingsFragment()
         else -> DownloadFragment()
     }
 
     private fun showTab(id: Int) {
+        updateSecure(id)
         val fm = supportFragmentManager
         val tx = fm.beginTransaction()
         tabs.forEach { (tabId, tag) ->
@@ -117,7 +156,7 @@ class MainActivity : AppCompatActivity() {
     /** IDM-like: if you copied a link, the app offers to download it as soon as you open it. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) return
+        if (!hasFocus || isPrivateTabShown()) return
         val clip = clipboardText() ?: return
         val url = Detector.extractUrl(clip)?.takeIf { clip.contains("://") && !Blocklist.isBlocked(it) } ?: return
         if (url == Settings.lastClipboard(this)) return

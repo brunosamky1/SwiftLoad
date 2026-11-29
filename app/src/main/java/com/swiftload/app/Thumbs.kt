@@ -15,7 +15,8 @@ import java.io.File
  *  - image -> no file needed, the image itself is shown
  */
 object Thumbs {
-    data class Local(val thumbUri: String?, val durationMs: Long)
+    /** [height] = the short side of a video in px (1080 for 1920x1080 or 1080x1920), 0 = unknown. */
+    data class Local(val thumbUri: String?, val durationMs: Long, val height: Int = 0)
 
     private const val MAX_SIDE = 320
 
@@ -50,7 +51,9 @@ object Thumbs {
                 } else null
                 scaled ?: r.getFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.getFrameAtTime()
             }
-            Local(bmp?.let { save(context, id, it) }, duration)
+            val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            Local(bmp?.let { save(context, id, it) }, duration, if (w > 0 && h > 0) minOf(w, h) else 0)
         } catch (e: Throwable) {
             Local(null, -1)
         } finally {
@@ -74,7 +77,7 @@ object Thumbs {
         val t = item.thumbnailUrl ?: return true
         if (t.startsWith("file:")) return !File(Uri.parse(t).path ?: return true).exists()
         // Online thumbnail only: videos still get a local frame (and their duration)
-        return item.category == Category.VIDEO && item.durationMs <= 0
+        return item.category == Category.VIDEO && (item.durationMs <= 0 || item.videoHeight <= 0)
     }
 
     /** Old finished downloads in the list without a thumbnail: create one from the saved file. */
@@ -87,11 +90,12 @@ object Thumbs {
                     Category.IMAGE -> DownloadStore.update(item.id, persist = true) { it.copy(thumbnailUrl = item.fileUri) }
                     Category.VIDEO, Category.AUDIO -> {
                         val local = fromUri(context, item.id, uri, item.category)
-                        if (local.thumbUri != null || local.durationMs > 0) {
+                        if (local.thumbUri != null || local.durationMs > 0 || local.height > 0) {
                             DownloadStore.update(item.id, persist = true) {
                                 it.copy(
                                     thumbnailUrl = local.thumbUri ?: it.thumbnailUrl,
                                     durationMs = if (local.durationMs > 0) local.durationMs else it.durationMs,
+                                    videoHeight = if (local.height > 0) local.height else it.videoHeight,
                                 )
                             }
                         }

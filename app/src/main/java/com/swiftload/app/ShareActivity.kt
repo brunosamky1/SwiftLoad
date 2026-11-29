@@ -16,10 +16,10 @@ import coil.transform.RoundedCornersTransformation
 import kotlinx.coroutines.launch
 
 /**
- * Small pop-up that appears when someone taps Share → SwiftLoad (or pastes a link in the app).
+ * Small pop-up that appears when someone taps Share → VDM (or pastes a link in the app).
  * It detects what the link is and:
  *   - direct file (pdf, zip, apk, mp3, mp4, image…) -> starts downloading immediately
- *   - video page (YouTube, TikTok, …)               -> Video or MP3 (or automatic, from Settings)
+ *   - video page (TikTok, Instagram, …)             -> Video or MP3 (or automatic, from Settings)
  */
 class ShareActivity : AppCompatActivity() {
 
@@ -51,7 +51,6 @@ class ShareActivity : AppCompatActivity() {
         val videoTitle = findViewById<TextView>(R.id.videoTitle)
         val videoThumb = findViewById<ImageView>(R.id.videoThumb)
         findViewById<Button>(R.id.btnCancel).setOnClickListener { finish() }
-        AdsProvider.bind(findViewById(R.id.adSlot), AdsProvider.SLOT_SHARE_POPUP)
 
         detail.text = url
         status.text = "Checking link…"
@@ -101,6 +100,14 @@ class ShareActivity : AppCompatActivity() {
             buttons.visibility = View.VISIBLE
             btnVideo.setOnClickListener { startMedia(r.url, site, info, Mode.VIDEO) }
             btnMp3.setOnClickListener { startMedia(r.url, site, info, Mode.AUDIO_MP3) }
+            findViewById<Button>(R.id.btnPrivate).setOnClickListener {
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(this@ShareActivity)
+                    .setTitle("Download to Private as")
+                    .setItems(arrayOf("🎬  Video (MP4)", "🎵  Audio (MP3)")) { _, which ->
+                        startMedia(r.url, site, info, if (which == 0) Mode.VIDEO else Mode.AUDIO_MP3, toVault = true)
+                    }
+                    .show()
+            }
             findViewById<Button>(R.id.btnLater).setOnClickListener {
                 LaterPicker.show(this@ShareActivity) { type, at ->
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(this@ShareActivity)
@@ -115,19 +122,22 @@ class ShareActivity : AppCompatActivity() {
     }
 
     /** [later]: schedule instead of starting now (Tonight / a time / on Wi-Fi). */
-    private fun startMedia(url: String, site: String, info: Detector.PageInfo, mode: Mode, later: Pair<ScheduleType, Long>? = null) {
+    private fun startMedia(
+        url: String, site: String, info: Detector.PageInfo, mode: Mode,
+        later: Pair<ScheduleType, Long>? = null, toVault: Boolean = false,
+    ) {
         val kind = if (mode == Mode.AUDIO_MP3) "MP3" else "video"
         val cat = if (mode == Mode.AUDIO_MP3) Category.AUDIO else Category.VIDEO
         val title = info.title
         // Without a real title we use a placeholder; DownloadService replaces it once the title is known.
         val id = DownloadService.enqueue(this, url, title ?: "$site $kind", mode, cat,
-            thumbnailUrl = info.thumbnailUrl, startNow = later == null)
+            thumbnailUrl = info.thumbnailUrl, startNow = later == null, toVault = toVault)
         if (id == null) { finish(); return }
         if (later != null) {
             Scheduler.schedule(this, id, later.first, later.second)
             DownloadStore.get(id)?.let { toast("Scheduled · ${Scheduler.label(it)}: ${it.title}") }
         } else {
-            toast(if (title != null) "Downloading $kind: $title" else "Downloading $kind from $site…")
+            toast(if (toVault) "Downloading $kind to Private…" else if (title != null) "Downloading $kind: $title" else "Downloading $kind from $site…")
         }
         finish()
     }

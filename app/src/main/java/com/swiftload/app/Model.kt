@@ -16,7 +16,7 @@ enum class Status { QUEUED, RUNNING, DONE, FAILED, CANCELLED, SCHEDULED }
 /** When a scheduled download should start (see Scheduler). */
 enum class ScheduleType { NONE, NIGHT, TIME, WIFI }
 
-/** File category, used for the sub-folder inside Download/SwiftLoad and for the label in the list. */
+/** File category, used for the sub-folder inside Download/VDM and for the label in the list. */
 enum class Category(val folder: String, val label: String) {
     VIDEO("Video", "Video"),
     AUDIO("Music", "Audio"),
@@ -54,6 +54,12 @@ data class DownloadItem(
     val scheduledAt: Long = 0,
     /** Position in the queue (lower starts first); drag to reorder in the Queue screen. */
     val queueOrder: Long = createdAt,
+    /** "Download to Private": the finished file goes straight into the encrypted vault (never into Downloads). */
+    val toVault: Boolean = false,
+    /** Short side of the video in px (quality badge "HD", "720p" …), 0 = unknown. */
+    val videoHeight: Int = 0,
+    /** "Can't reach site" items are retried once automatically when the network changes. */
+    val autoRetried: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("url", url); put("title", title)
@@ -64,6 +70,7 @@ data class DownloadItem(
         put("thumbnailUrl", thumbnailUrl ?: ""); put("durationMs", durationMs)
         put("referer", referer ?: ""); put("maxHeight", maxHeight)
         put("scheduleType", scheduleType.name); put("scheduledAt", scheduledAt); put("queueOrder", queueOrder)
+        put("toVault", toVault); put("videoHeight", videoHeight); put("autoRetried", autoRetried)
     }
 
     companion object {
@@ -93,6 +100,9 @@ data class DownloadItem(
                 scheduleType = runCatching { ScheduleType.valueOf(o.optString("scheduleType", "NONE")) }.getOrDefault(ScheduleType.NONE),
                 scheduledAt = o.optLong("scheduledAt", 0),
                 queueOrder = o.optLong("queueOrder", o.optLong("createdAt")),
+                toVault = o.optBoolean("toVault", false),
+                videoHeight = o.optInt("videoHeight", 0),
+                autoRetried = o.optBoolean("autoRetried", false),
             )
         }
     }
@@ -185,9 +195,9 @@ object Settings {
     fun cleanedTotal(c: Context) = prefs(c).getLong("cleanedTotal", 0)
     fun addCleaned(c: Context, bytes: Long) = prefs(c).edit().putLong("cleanedTotal", cleanedTotal(c) + bytes.coerceAtLeast(0)).apply()
 
-    /** Rename to VidSaver: was the user asked about moving Download/SwiftLoad -> Download/VidSaver? */
-    fun folderMoveAsked(c: Context) = prefs(c).getBoolean("folderMoveAsked", false)
-    fun setFolderMoveAsked(c: Context) = prefs(c).edit().putBoolean("folderMoveAsked", true).apply()
+    /** Rename to VDM: was the user asked about moving Download/SwiftLoad + Download/VidSaver -> Download/VDM? */
+    fun folderMoveAsked(c: Context) = prefs(c).getBoolean("folderMoveAskedVdm", false)
+    fun setFolderMoveAsked(c: Context) = prefs(c).edit().putBoolean("folderMoveAskedVdm", true).apply()
 
     /** Night bundle hours as minutes of the day; default 00:00 – 05:59 (end minute included). */
     fun nightStart(c: Context) = prefs(c).getInt("nightStart", 0)

@@ -1,5 +1,5 @@
 <resources>
-    <!-- VidSaver orange: our accent in both themes -->
+    <!-- VDM orange: our accent in both themes -->
     <color name="brand">#F2A541</color>
     <color name="brand_dark">#C9822A</color>
     <color name="accent">#F2A541</color>

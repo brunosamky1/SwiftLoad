@@ -54,12 +54,12 @@ class DownloadService : Service() {
 
         /**
          * Creates a new download entry and starts it (or only saves it when [startNow] is false, e.g. to schedule it).
-         * Returns null for blocked (YouTube) links.
+         * Returns null for blocked links (YouTube, see Blocklist).
          */
         fun enqueue(
             context: Context, url: String, title: String, mode: Mode, category: Category,
             mime: String? = null, size: Long = -1, thumbnailUrl: String? = null,
-            referer: String? = null, maxHeight: Int = 0, startNow: Boolean = true,
+            referer: String? = null, maxHeight: Int = 0, startNow: Boolean = true, toVault: Boolean = false,
         ): String? {
             if (Blocklist.isBlocked(url) || Blocklist.isBlocked(referer)) {
                 Toast.makeText(context, Blocklist.MESSAGE, Toast.LENGTH_LONG).show()
@@ -68,7 +68,7 @@ class DownloadService : Service() {
             val item = DownloadItem(
                 url = url, title = title, mode = mode, category = category, mime = mime, sizeBytes = size,
                 thumbnailUrl = thumbnailUrl?.takeUnless { Blocklist.isBlocked(it) },
-                referer = referer, maxHeight = maxHeight,
+                referer = referer, maxHeight = maxHeight, toVault = toVault,
                 status = if (startNow) Status.QUEUED else Status.SCHEDULED,
             )
             DownloadStore.add(item)
@@ -196,7 +196,7 @@ class DownloadService : Service() {
         }
         notifyProgress(id)
         if (item.mode != Mode.FILE && (Detector.isPlaceholderTitle(item.title) || item.thumbnailUrl == null)) {
-            // Title is still "YouTube video" or there's no picture yet: look them up in the background.
+            // Title is still a placeholder ("TikTok video") or there's no picture yet: look them up in the background.
             scope.launch {
                 val info = Detector.fetchInfo(item.url)
                 var changed = false
@@ -238,6 +238,7 @@ class DownloadService : Service() {
                 }
                 finalTitle = item.title
                 mime = item.mime ?: Detector.mimeFromExt(file.extension) ?: "application/octet-stream"
+                if (item.toVault) { saveToVault(id, file, item.title, mime, item.category); return }
                 local = Thumbs.fromFile(this, id, file, item.category) // before publish() moves the file
                 uri = Storage.publish(this, file, finalTitle, mime, item.category)
             } else {
@@ -257,6 +258,7 @@ class DownloadService : Service() {
                 }
                 mime = Detector.mimeFromExt(file.extension) ?: if (item.mode == Mode.AUDIO_MP3) "audio/mpeg" else "video/mp4"
                 val cat = if (item.mode == Mode.AUDIO_MP3) Category.AUDIO else Detector.categoryOf(mime, file.name)
+                if (item.toVault) { saveToVault(id, file, file.name, mime, cat); return }
                 DownloadStore.update(id) { it.copy(sizeBytes = file.length(), category = cat) }
                 finalCat = cat
                 // Video frame / MP3 cover art, made before publish() moves the file
@@ -272,6 +274,7 @@ class DownloadService : Service() {
                     status = Status.DONE, progress = 100, title = finalTitle, fileUri = uri.toString(), mime = mime, speed = "",
                     thumbnailUrl = thumb ?: it.thumbnailUrl,
                     durationMs = if (local.durationMs > 0) local.durationMs else it.durationMs,
+                    videoHeight = if (local.height > 0) local.height else it.videoHeight,
                     scheduleType = ScheduleType.NONE, scheduledAt = 0,
                 )
             }
@@ -291,6 +294,30 @@ class DownloadService : Service() {
             // A paused download keeps its partial files so it can continue next night
             if (!paused) dir.deleteRecursively()
         }
+    }
+
+    /**
+     * "Download to Private": the file is encrypted into the vault straight from the temp folder, so it never
+     * reaches Downloads / Gallery. The list entry is removed and the notification shows no title.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun saveToVault(id: String, file: java.io.File, name: String, mime: String, cat: Category) {
+        Vault.addFile(this, file, name, mime, cat)
+        file.delete()
+        DownloadStore.remove(id)
+        cancelNotification(id)
+        Ads.onDownloadCompleted()
+        if (!canNotify()) return
+        NotificationManagerCompat.from(this).notify(
+            nid(id),
+            NotificationCompat.Builder(this, CHANNEL_DONE)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Saved to Private")
+                .setContentText("A download was added to your Private vault")
+                .setContentIntent(openAppIntent())
+                .setAutoCancel(true)
+                .build()
+        )
     }
 
     /** Cancelled by the user, or paused because the night hours ended. Returns true when paused. */
@@ -313,7 +340,8 @@ class DownloadService : Service() {
         return when {
             m.contains("Unsupported URL", true) -> "This link has no downloadable video or file."
             m.contains("Private video", true) -> "This content is private."
-            m.contains("Unable to resolve host", true) || m.contains("UnknownHost", true) -> "No internet connection."
+            NetworkWatch.isUnreachable(e.message) || NetworkWatch.isUnreachable(m) || e is java.net.UnknownHostException ||
+                e is java.net.SocketTimeoutException || e is java.net.ConnectException -> NetworkWatch.CANT_REACH
             else -> m.removePrefix("ERROR:").trim().take(200)
         }
     }
@@ -379,6 +407,7 @@ class DownloadService : Service() {
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun notifyDone(id: String) {
+        Ads.onDownloadCompleted() // interstitial only if the rules allow it (see AdsManager)
         if (!canNotify()) return
         val item = DownloadStore.get(id) ?: return
         val uri = item.fileUri?.let(Uri::parse) ?: return

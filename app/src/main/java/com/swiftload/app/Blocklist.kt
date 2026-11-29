@@ -3,17 +3,21 @@ package com.swiftload.app
 import java.util.Locale
 
 /**
- * YouTube is not supported by VidSaver. One place decides what is blocked; every entry point
+ * YouTube downloads are not supported by VDM. One place decides what is blocked; every entry point
  * (browser, Share, paste, clipboard, page downloads, media sniffer, scheduler, yt-dlp) asks here.
  *
  * Pure Kotlin (no Android classes) so it is covered by JVM unit tests.
  */
 object Blocklist {
-    const val MESSAGE = "YouTube is not supported."
+    const val MESSAGE = "YouTube downloads are not supported."
 
-    /** A host is blocked if it IS one of these or is a sub-domain of one (e.g. m.youtube.com, rr3---sn-x.googlevideo.com). */
-    private val DOMAINS = listOf(
+    /**
+     * A host is blocked if it IS one of these or is a sub-domain of one
+     * (e.g. m.youtube.com, music.youtube.com, rr3---sn-x.googlevideo.com, i.ytimg.com).
+     */
+    val DOMAINS = listOf(
         "youtube.com",
+        "music.youtube.com",
         "youtu.be",
         "youtube-nocookie.com",
         "googlevideo.com",

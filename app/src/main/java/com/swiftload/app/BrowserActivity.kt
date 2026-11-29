@@ -37,8 +37,8 @@ import java.util.Locale
  * In-app browser for the "More" sites and web search.
  *  - The media sniffer lists the video/audio files the page loads -> "Download video (N)".
  *  - "Detect automatically" sends the page URL to the normal detect → Video/MP3 pop-up (yt-dlp).
- *  - Files the page downloads (DownloadListener) go to VidSaver's fast downloader.
- *  - YouTube is not supported: such pages are never opened.
+ *  - Files the page downloads (DownloadListener) go to VDM's fast downloader.
+ *  - YouTube is blocked (Blocklist): such pages are never opened.
  */
 class BrowserActivity : AppCompatActivity() {
 
@@ -60,7 +60,7 @@ class BrowserActivity : AppCompatActivity() {
             "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
                 "<body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;" +
                 "background:#0F1115;color:#F2F3F5;font-family:sans-serif;font-size:20px'>" +
-                "YouTube is not supported.</body></html>"
+                "${Blocklist.MESSAGE}</body></html>"
     }
 
     private lateinit var web: WebView
@@ -138,6 +138,7 @@ class BrowserActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (Blocklist.isBlocked(url)) { view.stopLoading(); blocked(); return }
+                cantReachShown = false
                 toolbar.subtitle = Uri.parse(url).host?.removePrefix("www.")
                 pageChanged(url)
             }
@@ -150,13 +151,28 @@ class BrowserActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 view.title?.takeIf { it.isNotBlank() && !url.startsWith("data:") }?.let { toolbar.title = it }
             }
+
+            // The page itself can't be reached (DNS, refused / reset, timeout) -> friendly message
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (!request.isForMainFrame) return
+                val unreachable = error.errorCode in setOf(
+                    ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO,
+                )
+                if (unreachable) cantReach(request.url.toString())
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame && (response.statusCode == 403 || response.statusCode == 451)) {
+                    cantReach(request.url.toString())
+                }
+            }
         }
 
-        // Files the page wants to download (PDF, APK, ZIP, MP3 …) -> VidSaver's downloader
+        // Files the page wants to download (PDF, APK, ZIP, MP3 …) -> VDM's downloader
         web.setDownloadListener { url, _, contentDisposition, mimetype, contentLength ->
             if (Blocklist.isBlocked(url) || Blocklist.isBlocked(web.url)) { blocked(); return@setDownloadListener }
             if (!url.startsWith("http")) {
-                toast("This download can't be saved by VidSaver")
+                toast("This download can't be saved by VDM")
                 return@setDownloadListener
             }
             val name = URLUtil.guessFileName(url, contentDisposition, mimetype)
@@ -194,6 +210,15 @@ class BrowserActivity : AppCompatActivity() {
         sniffer.reset("")
     }
 
+    private var cantReachShown = false
+
+    /** "This site can't be reached on your current network…" with Retry and Copy link (once per failure). */
+    private fun cantReach(url: String) {
+        if (cantReachShown || isFinishing || Blocklist.isBlocked(url)) return
+        cantReachShown = true
+        NetworkWatch.showCantReach(this, url) { cantReachShown = false; web.loadUrl(url) }
+    }
+
     // ---------------------------------------------------------------- floating button
 
     private fun updateFab() {
@@ -213,7 +238,9 @@ class BrowserActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- "found files" sheet
 
-    private data class Choice(val c: MediaSniffer.Candidate?, val height: Int, val quality: String, val detail: String)
+    private data class Choice(
+        val c: MediaSniffer.Candidate?, val height: Int, val quality: String, val detail: String, val mp3: Boolean = false,
+    )
 
     private fun showSheet() {
         val page = web.url
@@ -263,20 +290,22 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
 
-        fun row(icon: String, title: String, subtitle: String, onClick: () -> Unit) {
+        fun row(icon: String, title: String, subtitle: String, onClick: () -> Unit): View {
             val v = layoutInflater.inflate(R.layout.item_setting, root, false)
             v.findViewById<TextView>(R.id.icon).text = icon
             v.findViewById<TextView>(R.id.title).text = title
             v.findViewById<TextView>(R.id.subtitle).apply { text = subtitle; visibility = View.VISIBLE }
-            v.setOnClickListener { dialog.dismiss(); onClick() }
+            v.setOnClickListener { onClick() }
             root.addView(v)
+            return v
         }
 
-        row("🔎", "Detect automatically", "Let VidSaver find the video on this page (best quality, MP4 or MP3)") {
+        row("🔎", "Detect automatically", "Let VDM find the video on this page (best quality, MP4 or MP3)") {
+            dialog.dismiss()
             MainActivity.openShareFlow(this, page)
         }
 
-        val choices = sniffer.list().flatMap { c ->
+        val found = sniffer.list().flatMap { c ->
             val type = when (c.kind) {
                 MediaSniffer.Kind.VIDEO -> (c.ext.ifEmpty { "video" }).uppercase(Locale.ROOT)
                 MediaSniffer.Kind.AUDIO -> (c.ext.ifEmpty { "audio" }).uppercase(Locale.ROOT)
@@ -289,7 +318,22 @@ class BrowserActivity : AppCompatActivity() {
                     listOfNotNull(type, Storage.formatSize(c.size).takeIf { it.isNotEmpty() }).joinToString(" · "))
             )
         }
-        if (choices.isEmpty()) {
+        // Found files + one "Audio only (MP3)" choice made from the best one
+        val choices = found.toMutableList<Choice>().apply {
+            found.firstOrNull { it.c?.kind != MediaSniffer.Kind.AUDIO }?.let { best ->
+                add(Choice(best.c, 0, "Audio only (MP3)", "MP3 · best audio", mp3 = true))
+            }
+        }
+        val countText = TextView(this).apply {
+            val n = found.size
+            text = if (n == 0) "No videos found yet" else if (n == 1) "1 video found" else "$n videos found"
+            textSize = 18f
+            setTextColor(getColor(R.color.text_primary))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (2 * dp).toInt())
+        }
+        root.addView(countText, 0)
+        if (found.isEmpty()) {
             root.addView(TextView(this).apply {
                 text = "No video files found yet. Play the video on the page, then tap Download again."
                 setTextColor(getColor(R.color.text_secondary))
@@ -297,69 +341,95 @@ class BrowserActivity : AppCompatActivity() {
                 setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (8 * dp).toInt())
             })
         }
-        choices.forEach { ch ->
-            val audio = ch.c?.kind == MediaSniffer.Kind.AUDIO
-            row(if (audio) "🎵" else "🎬", ch.quality, ch.detail) {
-                chooseAction(ch, page, pageTitle, thumbUrl)
-            }
-        }
-        dialog.setContentView(androidx.core.widget.NestedScrollView(this).apply { addView(root) })
-        dialog.show()
-    }
 
-    private fun chooseAction(ch: Choice, page: String, title: String, thumbUrl: String?) {
-        val c = ch.c ?: return
-        val audio = c.kind == MediaSniffer.Kind.AUDIO
-        val options = arrayOf(
-            if (audio) "Download audio" else "Download video",
-            "Download MP3 (audio only)",
-            "Download later…",
-        )
-        MaterialAlertDialogBuilder(this)
-            .setTitle("${ch.quality} — $title")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> startDownload(c, ch.height, page, title, thumbUrl, mp3 = false, later = null)
-                    1 -> startDownload(c, ch.height, page, title, thumbUrl, mp3 = true, later = null)
-                    else -> {
-                        val fmt = arrayOf(if (audio) "Audio" else "Video", "MP3")
-                        MaterialAlertDialogBuilder(this).setTitle("Download later as")
-                            .setItems(fmt) { _, f ->
-                                LaterPicker.show(this) { type, at ->
-                                    startDownload(c, ch.height, page, title, thumbUrl, mp3 = f == 1, later = type to at)
-                                }
-                            }.show()
+        // Tap a row to pick it (outlined in orange); the buttons below act on the picked one
+        var picked = 0
+        val rows = choices.mapIndexed { i, ch ->
+            val audio = ch.mp3 || ch.c?.kind == MediaSniffer.Kind.AUDIO
+            row(if (audio) "🎵" else "🎬", ch.quality, ch.detail) { }.also { v -> v.tag = i }
+        }
+        fun highlight() = rows.forEachIndexed { i, v ->
+            v.background = if (i == picked) android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setStroke((2 * dp).toInt(), getColor(R.color.brand))
+            } else null
+        }
+        rows.forEachIndexed { i, v -> v.setOnClickListener { picked = i; highlight() } }
+        highlight()
+
+        if (choices.isNotEmpty()) {
+            val pick = { choices[picked] }
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), 0)
+            }
+            val toPrivate = com.google.android.material.button.MaterialButton(
+                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
+                text = "🔒  To Private"
+                setOnClickListener { dialog.dismiss(); val ch = pick(); startDownload(ch.c!!, ch.height, page, pageTitle, thumbUrl, ch.mp3, null, toVault = true) }
+            }
+            val download = com.google.android.material.button.MaterialButton(this).apply {
+                text = getString(R.string.download)
+                setOnClickListener { dialog.dismiss(); val ch = pick(); startDownload(ch.c!!, ch.height, page, pageTitle, thumbUrl, ch.mp3, null) }
+            }
+            buttons.addView(toPrivate, LinearLayout.LayoutParams(0, (52 * dp).toInt(), 1f).apply { marginEnd = (10 * dp).toInt() })
+            buttons.addView(download, LinearLayout.LayoutParams(0, (52 * dp).toInt(), 1.4f))
+            root.addView(buttons)
+            root.addView(com.google.android.material.button.MaterialButton(
+                this, null, androidx.appcompat.R.attr.borderlessButtonStyle,
+            ).apply {
+                text = "🕒  Download later"
+                setTextColor(getColor(R.color.text_secondary))
+                setOnClickListener {
+                    dialog.dismiss()
+                    val ch = pick()
+                    LaterPicker.show(this@BrowserActivity) { type, at ->
+                        startDownload(ch.c!!, ch.height, page, pageTitle, thumbUrl, ch.mp3, later = type to at)
                     }
                 }
-            }
-            .show()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = (4 * dp).toInt()
+            })
+        }
+
+        // Adaptive banner at the very bottom, at least 12 dp away from the Download / To Private buttons
+        val adSlot = android.widget.FrameLayout(this).apply { visibility = View.GONE }
+        root.addView(adSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = (16 * dp).toInt()
+        })
+        Ads.bindBanner(adSlot, this)
+
+        dialog.setContentView(androidx.core.widget.NestedScrollView(this).apply { addView(root) })
+        dialog.show()
     }
 
     /** Direct files -> fast multi-part downloader; HLS/DASH and MP3 -> yt-dlp/FFmpeg. Page Referer + cookies are used. */
     private fun startDownload(
         c: MediaSniffer.Candidate, height: Int, page: String, title: String, thumbUrl: String?,
-        mp3: Boolean, later: Pair<ScheduleType, Long>?,
+        mp3: Boolean, later: Pair<ScheduleType, Long>?, toVault: Boolean = false,
     ) {
         val stream = c.kind == MediaSniffer.Kind.HLS || c.kind == MediaSniffer.Kind.DASH
         val startNow = later == null
         val id = when {
             mp3 -> DownloadService.enqueue(this, c.url, title, Mode.AUDIO_MP3, Category.AUDIO,
-                thumbnailUrl = thumbUrl, referer = page, startNow = startNow)
+                thumbnailUrl = thumbUrl, referer = page, startNow = startNow, toVault = toVault)
             stream -> DownloadService.enqueue(this, c.url, title, Mode.VIDEO, Category.VIDEO,
-                thumbnailUrl = thumbUrl, referer = page, maxHeight = height, startNow = startNow)
+                thumbnailUrl = thumbUrl, referer = page, maxHeight = height, startNow = startNow, toVault = toVault)
             else -> {
                 val ext = c.ext.ifEmpty { c.mime?.substringAfter('/')?.takeIf { it.length <= 4 } ?: "mp4" }
                 val name = "${Storage.sanitize(title).take(120)}.$ext"
                 val mime = c.mime ?: Detector.mimeFromExt(ext)
                 DownloadService.enqueue(this, c.url, name, Mode.FILE, Detector.categoryOf(mime, name), mime, c.size,
-                    thumbnailUrl = thumbUrl, referer = page, startNow = startNow)
+                    thumbnailUrl = thumbUrl, referer = page, startNow = startNow, toVault = toVault)
             }
         } ?: return
         if (later != null) {
             Scheduler.schedule(this, id, later.first, later.second)
             DownloadStore.get(id)?.let { toast("Scheduled · ${Scheduler.label(it)}") }
         } else {
-            toast("Downloading: $title")
+            toast(if (toVault) "Downloading to Private…" else "Downloading: $title")
         }
     }
 

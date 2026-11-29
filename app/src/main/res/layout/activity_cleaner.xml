@@ -73,7 +73,7 @@
                 android:layout_marginTop="12dp"
                 android:background="@drawable/input_bg"
                 android:padding="12dp"
-                android:text="Limited mode: only VidSaver's cache and the trash are checked. Tap here to allow “All files access” for a full scan."
+                android:text="Limited mode: only VDM's cache and the trash are checked. Tap here to allow “All files access” for a full scan."
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:visibility="gone" />

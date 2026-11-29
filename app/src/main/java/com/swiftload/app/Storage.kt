@@ -13,12 +13,12 @@ import java.io.File
 
 /**
  * Moves a finished download from the app's private temp folder into the phone's public
- * Download/SwiftLoad/<Category>/ folder so it shows up in Files, Gallery and music players.
+ * Download/VDM/<Category>/ folder so it shows up in Files, Gallery and music players.
  */
 object Storage {
-    const val ROOT = "VidSaver"
-    /** Folder used before the rename (v2.0 and older). */
-    const val OLD_ROOT = "SwiftLoad"
+    const val ROOT = "VDM"
+    /** Folders used before the renames (SwiftLoad <= v2.0, VidSaver v2.1-2.2). */
+    val OLD_ROOTS = listOf("SwiftLoad", "VidSaver")
 
     fun tempDir(context: Context, id: String): File =
         File(context.getExternalFilesDir(null) ?: context.filesDir, "tmp/$id").apply { mkdirs() }

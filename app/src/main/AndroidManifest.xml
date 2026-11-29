@@ -31,6 +31,8 @@
     <application
         android:name=".App"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -52,7 +54,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Receives links shared from YouTube, TikTok, Instagram, Chrome, WhatsApp... -->
+        <!-- Receives links shared from TikTok, Instagram, Chrome, WhatsApp... (YouTube links are refused) -->
         <activity
             android:name=".ShareActivity"
             android:excludeFromRecents="true"
@@ -73,7 +75,7 @@
             </intent-filter>
         </activity>
 
-        <!-- In-app browser for YouTube and the "More" sites -->
+        <!-- In-app browser for the Home site buttons -->
         <activity
             android:name=".BrowserActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
@@ -82,6 +84,13 @@
         <!-- Built-in video / music player -->
         <activity
             android:name=".PlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.SwiftLoad.Player" />
+
+        <!-- Private vault viewer (photo / video / music), FLAG_SECURE, no ads -->
+        <activity
+            android:name=".VaultViewerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:theme="@style/Theme.SwiftLoad.Player" />
@@ -120,5 +129,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- Google AdMob App ID (TEST ID). Must be the same as AdsManager.APP_ID (checked by AdsConfigTest). -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
     </application>
 </manifest>

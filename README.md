@@ -1,47 +1,52 @@
-# VidSaver – Video & MP3 Downloader
+# VDM – Fast Video Downloader
 
-App ya Android (lugha ya Kiingereza) inayodownload **video, MP3 na faili lolote**, yenye player yake na Junk Cleaner ya kweli.
-(Zamani iliitwa SwiftLoad. Jina la package bado ni `com.swiftload.app` ili matoleo mapya yasakinike juu ya ya zamani.)
+App ya Android (lugha ya Kiingereza) inayodownload **video, MP3 na faili lolote**, yenye player yake, **Private vault**
+iliyosimbwa (encrypted) na Junk Cleaner ya kweli. Jina kwenye simu: **VDM**.
+(Zamani iliitwa SwiftLoad, kisha VidSaver. Jina la package bado ni `com.swiftload.app` ili matoleo mapya yasakinike juu ya ya zamani.)
 
 ## Inafanya nini
-- **Share → VidSaver**: kwenye YouTube, TikTok, Instagram, Facebook, X, Chrome, WhatsApp n.k. bonyeza *Share* kisha uchague **Download with VidSaver**.
-- **Vichupo 3**: **Download** · **Play** · **Settings** (dark theme kwa chaguo-msingi, rangi ya chungwa #F2A541).
-- **Download**: bandika link au andika maneno kutafuta YouTube, kisha bonyeza **MP4** au **MP3**.
-  Search · YouTube · Music · More (TikTok, Facebook, Instagram, X, Threads, Pinterest, Vimeo, Dailymotion, SoundCloud, Google)
-  hufunguka ndani ya app na kitufe cha chungwa cha **Download**.
-- **Inatambua faili yenyewe**: link ya faili (mp4, mp3, pdf, zip, apk, picha…) inaanza kudownload papo hapo;
-  link ya video (YouTube na zaidi ya site 1000) inakuuliza **Video (MP4)** au **Audio (MP3)**.
-- **Kasi kama IDM**: faili linagawanywa vipande 2–6, na mtandao ukikatika inaendelea ilipoishia.
-- **Play**: Videos · Music · Files, pamoja na player ya video (skrini nzima, kasi) na muziki unaoendelea nyuma ya pazia.
-- **Junk Cleaner** (Settings → Phone clean): inaonyesha ukubwa halisi, unachagua mwenyewe, hakuna kinachofutwa bila uthibitisho.
-- Mafaili yanahifadhiwa kwenye **Download/VidSaver/** ndani ya folda: Video, Music, Images, Documents, Archives, Apps, Other.
+- **Share → VDM**: kwenye TikTok, Instagram, Facebook, X, Chrome, WhatsApp n.k. bonyeza *Share* kisha **Download with VDM**.
+- **Vichupo 4**: **Home** · **Play** · **Private** 🔒 · **Settings** (dark theme, rangi ya chungwa #F2A541).
+- **Home**: bandika link, au bonyeza site: TikTok, Facebook, Instagram, X, Threads, Pinterest, Vimeo, Dailymotion,
+  SoundCloud, Likee, Google. Site inafunguka ndani ya app na kitufe cha **Download video (N)**.
+- **YouTube haitumiki**: link za YouTube zinakataliwa kila mahali ("YouTube downloads are not supported.").
+- **Kasi kama IDM**: faili linagawanywa vipande 2–6, na mtandao ukikatika inaendelea ilipoishia. Download later / usiku / Wi-Fi.
+- **Site haipatikani** (DNS, timeout, 403/451): ujumbe wa kirafiki + Retry / Copy link; mtandao ukibadilika (au VPN ikiwashwa)
+  inajaribu tena mara moja yenyewe. Chip ya "VPN on" inaonekana VPN ikiwa imewashwa. (App yenyewe haina VPN wala proxy.)
+- **Play**: gridi ya safu 2, chips All / Videos / Music / Files, player ya video na muziki.
+- **Private**: PIN ya tarakimu 4–6 (+ fingerprint), swali la usalama la kubadilisha PIN, inajifunga app ikifungwa au
+  baada ya dakika 1. Mafaili yamesimbwa kwa AES-256-GCM (ufunguo uko kwenye Android Keystore) ndani ya app tu —
+  hayaonekani Gallery wala Files. Move to Private, Download to Private, Import from gallery, Move out, Share,
+  folders, sort, multi-select, Backup / Restore (.zip yenye password). Screenshots zimezuiwa.
+  **Ukiifuta app, mafaili ya Private yanafutika — tumia Backup.**
+- **Matangazo (AdMob)**: banner Home/Play, native ndani ya orodha, interstitial baada ya download (max 1 kila dakika 3),
+  app-open baada ya saa 4+, "No ads for 1 hour". Ndani ya Private: banner kwenye skrini ya PIN tu na interstitial moja
+  kabla vault haijafunguka (max 1 kila dakika 5). IDs zote ziko `AdsManager.kt` (sasa ni TEST IDs za Google).
+- Privacy policy: `docs/privacy.html`.
 
 ## Jinsi ya kupata APK
-1. Nenda tab ya **Actions** ya repository hii — kila push inaanzisha build (dakika 2–5).
-2. Ikimaliza, fungua build hiyo, shusha chini kwenye **Artifacts** → download **VidSaver-APK**.
-3. Ndani kuna APK 3. Simu nyingi za kisasa zinahitaji **`app-arm64-v8a-release.apk`**
-   (simu za zamani sana: `armeabi-v7a`). Isakinishe (ruhusu "Install unknown apps").
+1. Nenda tab ya **Actions** ya repository hii — kila push inaanzisha build.
+2. Ikimaliza, fungua build hiyo, shusha chini kwenye **Artifacts** → download **VDM-APK**.
+3. Ndani kuna APK 3. Simu nyingi za kisasa zinahitaji **`app-arm64-v8a-release.apk`**.
    APK zote zimesainiwa kwa ufunguo mmoja (`app/swiftload.jks`), kwa hiyo matoleo mapya yanasakinika kama update.
-
-## Au kwa Android Studio
-Fungua folda hii kwenye Android Studio → subiri Gradle sync → **Build > Build APK(s)**.
 
 ## Muundo wa code
 | Faili | Kazi |
 |---|---|
-| `MainActivity.kt` | Vichupo 3 (Download / Play / Settings) |
-| `DownloadFragment.kt`, `YouTubeSearch.kt` | Kubandika link, kutafuta YouTube, More sites |
-| `BrowserActivity.kt` | Browser ndani ya app yenye kitufe cha Download |
-| `ShareActivity.kt` | Pop-up ya Share: inatambua link na kuanza download |
-| `Detector.kt` | Inatambua aina ya faili, jina na picha ya video |
-| `Downloaders.kt` | Downloader ya vipande vingi + yt-dlp kwa video/MP3 |
-| `DownloadService.kt` | Inadownload kwa background, notifications |
-| `LibraryFragment.kt`, `PlayerActivity.kt`, `PlaybackService.kt` | Maktaba na player (Media3) |
-| `SettingsFragment.kt` | Settings |
-| `JunkCleaner.kt`, `CleanerActivity.kt` | Junk Cleaner na Storage overview |
-| `Storage.kt`, `FolderMove.kt` | Kuhifadhi kwenye Download/VidSaver (na kuhamisha kutoka Download/SwiftLoad ukikubali) |
+| `MainActivity.kt` | Vichupo 4, dialog ya Exit, FLAG_SECURE kwenye Private |
+| `DownloadFragment.kt` | Home: link, site buttons, downloads zinazoendelea, chip ya VPN |
+| `BrowserActivity.kt`, `MediaSniffer.kt` | Browser ndani ya app, "videos found" sheet |
+| `ShareActivity.kt` | Pop-up ya Share (Video / MP3 / Download to Private) |
+| `Blocklist.kt` | Uzuiaji wa YouTube (unit tests: `BlocklistTest`) |
+| `Downloaders.kt`, `DownloadService.kt`, `Scheduler.kt` | Downloader ya vipande vingi + yt-dlp, background, ratiba |
+| `NetworkWatch.kt` | "Can't reach site", auto-retry mtandao ukibadilika, VPN chip |
+| `LibraryFragment.kt`, `PlayerActivity.kt`, `PlaybackService.kt` | Play tab (gridi) na player |
+| `Vault.kt`, `VaultCrypto.kt`, `VaultLock.kt`, `VaultFragment.kt`, `VaultViewerActivity.kt` | Private vault |
+| `AdsProvider.kt`, `AdsManager.kt` | Matangazo (AdMob + UMP consent) |
+| `SettingsFragment.kt`, `JunkCleaner.kt`, `CleanerActivity.kt` | Settings, Junk Cleaner |
+| `Storage.kt`, `FolderMove.kt` | Download/VDM (na kuhamisha kutoka Download/SwiftLoad au Download/VidSaver) |
 
 ## Kumbuka
-- Engine ya video ni **yt-dlp** (Unlicense) kupitia maktaba ya youtubedl-android (GPL-3.0). Ukiuza au kuchapisha app hii, code yako inapaswa kufuata leseni ya GPL-3.0.
-- Google Play hairuhusu app zinazodownload video za YouTube, kwa hiyo isambaze kama APK au kupitia store nyingine.
-- Download tu maudhui unayoruhusiwa kuyapakua.
+- Engine ya video ni **yt-dlp** (Unlicense) kupitia youtubedl-android (GPL-3.0). Ukiichapisha app, code inapaswa kufuata GPL-3.0.
+- Kabla ya kuchapisha: badilisha TEST IDs za AdMob kwenye `AdsManager.kt` **na** `AndroidManifest.xml` kuwa zako.
+- Download tu maudhui unayomiliki au uliyoruhusiwa kuyapakua.

@@ -26,6 +26,8 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
 
     companion object {
         const val WEBSITE = "https://brunosamky1.github.io"
+        /** docs/privacy.html of this repository, published with GitHub Pages. */
+        const val PRIVACY_URL = "https://brunosamky1.github.io/SwiftLoad/privacy.html"
         /** Address for "Feedback" e-mails. Empty = the user types it in their mail app. */
         const val FEEDBACK_EMAIL = ""
     }
@@ -52,12 +54,17 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         }
         section("Tools") {
             row("🔄", getString(R.string.update_engine), "Get the newest yt-dlp so sites keep working") { updateEngine() }
-            row("🧹", getString(R.string.clear_finished), "Removes finished items from VidSaver's lists") { clearFinished() }
+            row("🧹", getString(R.string.clear_finished), "Removes finished items from VDM's lists") { clearFinished() }
             cacheSummary = row("🖼️", "Clear thumbnail cache", "Calculating…") { clearThumbnails() }
+        }
+        section("Ads") {
+            noAdsSummary = row("🎁", "No ads for 1 hour", noAdsText()) { watchForNoAds() }
+            row("🛡️", "Ad privacy", "Choose how ads may use your data (Google consent)") { adPrivacy() }
+            row("📜", "Privacy policy", "What VDM stores and what ads may use") { openPrivacyPolicy() }
         }
         section("Info") {
             row("❓", "How to use", null) { info("How to use", getString(R.string.how_to_use)) }
-            row("📤", "Share VidSaver", "Tell your friends") { shareApp() }
+            row("📤", "Share VDM", "Tell your friends") { shareApp() }
             row("✉️", "Feedback", "Ideas, problems, questions") { feedback() }
             row("ℹ️", "About", "Version ${versionName()}") { about() }
         }
@@ -165,7 +172,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
                     LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
             }
             if (r.limited) box.addView(label(
-                "Limited: without “All files access” only files VidSaver can see are counted; the rest is in “Apps, system & other”.",
+                "Limited: without “All files access” only files VDM can see are counted; the rest is in “Apps, system & other”.",
                 12f, color = R.color.text_secondary,
             ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = (14 * dp).toInt() })
             MaterialAlertDialogBuilder(c)
@@ -256,7 +263,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
                     }
                     3 -> info(
                         "Download folder",
-                        "Files are saved in your phone's Download/VidSaver folder:\n\n" +
+                        "Files are saved in your phone's Download/VDM folder:\n\n" +
                             "• Video — videos\n• Music — MP3 and audio\n• Images\n• Documents — PDF, Word …\n" +
                             "• Archives — ZIP, RAR …\n• Apps — APK\n• Other\n\n" +
                             "Open them in the Play tab or with your Files app.",
@@ -334,7 +341,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
     private fun clearFinished() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.clear_finished) + "?")
-            .setMessage("Finished, failed and cancelled items are removed from VidSaver (also from the Play tab).\n\nYour files stay in Download/VidSaver.")
+            .setMessage("Finished, failed and cancelled items are removed from VDM (also from the Play tab).\n\nYour files stay in Download/VDM.")
             .setPositiveButton("Clear") { _, _ -> DownloadStore.clearFinished(); toast("Cleared") }
             .setNegativeButton("Cancel", null)
             .show()
@@ -375,26 +382,62 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
     private fun shareApp() {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "VidSaver")
-            putExtra(Intent.EXTRA_TEXT, "Download videos, music and files fast with VidSaver: $WEBSITE")
+            putExtra(Intent.EXTRA_SUBJECT, "VDM")
+            putExtra(Intent.EXTRA_TEXT, "Download videos, music and files fast with VDM: $WEBSITE")
         }
-        startActivity(Intent.createChooser(send, "Share VidSaver"))
+        startActivity(Intent.createChooser(send, "Share VDM"))
     }
 
     private fun feedback() {
         val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$FEEDBACK_EMAIL")).apply {
-            putExtra(Intent.EXTRA_SUBJECT, "VidSaver feedback (v${versionName()})")
+            putExtra(Intent.EXTRA_SUBJECT, "VDM feedback (v${versionName()})")
         }
         runCatching { startActivity(i) }.onFailure { toast("No e-mail app found") }
+    }
+
+    // ---------------------------------------------------------------- Ads
+
+    private var noAdsSummary: TextView? = null
+
+    private fun noAdsText(): String {
+        val left = AdsManager.noAdsMinutesLeft()
+        return if (left > 0) "Ads are off for $left more minute(s)" else "Watch a short video and VDM shows no ads for an hour"
+    }
+
+    private fun watchForNoAds() {
+        if (AdsManager.noAdsMinutesLeft() > 0) { toast(noAdsText()); return }
+        val a = requireActivity()
+        toast("Loading video…")
+        Ads.showRewarded(a,
+            onReward = { toast("Thanks! No ads for 1 hour"); noAdsSummary?.update(noAdsText()) },
+            onUnavailable = { toast("No video available right now. Please try again later.") })
+    }
+
+    private fun adPrivacy() {
+        if (!Ads.privacyOptionsRequired()) {
+            info("Ad privacy",
+                "Ads are shown by Google AdMob. In your region no extra consent choice is required.\n\n" +
+                    "You can reset your advertising ID in your phone's Settings → Google → Ads.\n\n" +
+                    "The Private vault is never used for ads.")
+            return
+        }
+        Ads.showPrivacyOptions(requireActivity()) { err -> if (err != null) toast("Could not open: $err") }
+    }
+
+    private fun openPrivacyPolicy() {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) }
+            .onFailure { toast("No browser found") }
     }
 
     private fun about() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.app_full_title))
             .setMessage(
-                "Fast downloader for videos, music and files.\n\n" +
-                    "Download only content you own or have permission to download.\n\n$WEBSITE"
+                "Fast downloader for videos, music and files, with an encrypted Private vault.\n\n" +
+                    "Download only content you own or have permission to download.\n\n" +
+                    "YouTube downloads are not supported.\n\n$WEBSITE"
             )
+            .setNegativeButton("Privacy policy") { _, _ -> openPrivacyPolicy() }
             .setPositiveButton("OK", null)
             .setNeutralButton("Open-source licenses") { _, _ -> info("Open-source licenses", getString(R.string.licenses)) }
             .show()

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: the Private vault is never copied by Android's own backup (use Backup vault instead). -->
+<full-backup-content>
+    <exclude domain="file" path="vault/" />
+    <exclude domain="sharedpref" path="vault.xml" />
+</full-backup-content>

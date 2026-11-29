@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
  * nothing is deleted without the user's confirmation.
  */
 enum class JunkType(val emoji: String, val title: String, val info: String, val needsFullAccess: Boolean) {
-    APP_CACHE("🗃️", "App cache", "VidSaver's own cache and leftovers of unfinished downloads", false),
+    APP_CACHE("🗃️", "App cache", "VDM's own cache and leftovers of unfinished downloads", false),
     TRASH("🗑️", "Trash", "Photos, videos and files already in the phone's trash", false),
     THUMBNAILS("🖼️", "Thumbnails", ".thumbnails folders — the phone re-creates them when needed", true),
     APKS("📦", "APK files", "Installer files. Ones already installed are selected", true),

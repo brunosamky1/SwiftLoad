@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VDM Privacy Policy</title>
+<style>
+  :root { --bg:#ffffff; --fg:#16181d; --muted:#5f6570; --accent:#b8661a; --line:#e3e5e9; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --fg:#f2f3f5; --muted:#a0a6b1; --accent:#f2a541; --line:#262a32; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:19px; margin:32px 0 8px; padding-top:16px; border-top:1px solid var(--line); }
+  p, li { color:var(--fg); }
+  .muted { color:var(--muted); }
+  a { color:var(--accent); }
+  ul { padding-left:22px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>VDM – Fast Video Downloader: Privacy Policy</h1>
+  <p class="muted">Last updated: 29 November 2026</p>
+
+  <p>VDM is a downloader for videos, music and files, with a PIN-locked Private vault. This page explains what the app
+    stores, what it sends, and what our advertising partner may use. You do not need an account to use VDM, and we have no
+    VDM server that receives your files, your download history or your vault.</p>
+
+  <h2>1. What stays on your phone</h2>
+  <ul>
+    <li><strong>Downloads.</strong> Files you download are saved on your phone in <code>Download/VDM</code>. Your download
+      list and settings are stored only in the app's private storage.</li>
+    <li><strong>Private vault.</strong> Files you put in Private are stored only on your device, inside the app's private
+      storage. They are encrypted with AES-256-GCM. The key is protected by the Android Keystore and cannot be exported.
+      Vault files never appear in Gallery, Files or other apps, and they are left out of Android's cloud backup and
+      device transfer.</li>
+    <li><strong>PIN and security question.</strong> Your PIN and the answer to your security question are stored only as
+      salted one-way hashes (PBKDF2), never as plain text. Fingerprint unlock uses Android's own biometric prompt; VDM
+      never sees or stores your fingerprint.</li>
+    <li><strong>Vault backup.</strong> “Backup vault” creates a password-protected .zip (AES-256) in a place you choose.
+      We never receive it. Without your password the backup can't be opened, and we can't recover the password.</li>
+  </ul>
+  <p><strong>Important:</strong> Private files are deleted if you uninstall the app. Use Backup to export them first.</p>
+
+  <h2>2. What the app sends over the internet</h2>
+  <ul>
+    <li>To download a link, VDM connects directly to the website you chose (for example TikTok or Vimeo) and to the file's
+      host, the same way a web browser does.</li>
+    <li>To keep its download engine (yt-dlp) working, VDM checks GitHub for engine updates.</li>
+    <li>Pages you open in the built-in browser may set their own cookies, just like in any browser.</li>
+  </ul>
+
+  <h2>3. Ads (Google AdMob) and consent (UMP)</h2>
+  <p>VDM is free and shows ads from Google AdMob. Google may collect and use device information, such as your
+    advertising ID, IP address and app interactions, to show ads and measure them. Where the law requires it (for example
+    in the EEA, the UK and Switzerland), VDM uses Google's User Messaging Platform (UMP) to ask for your consent first.
+    You can change your choice at any time in <em>Settings → Ad privacy</em>.</p>
+  <ul>
+    <li>Ads are never shown on a screen that displays your private files. Ad SDKs never get your downloads or your vault
+      content.</li>
+    <li>In the Private vault the only ads are a banner on the PIN screen and at most one full-screen ad before the vault
+      opens (no more than once every 5 minutes).</li>
+    <li>“No ads for 1 hour” is a reward for watching a video ad. It is optional.</li>
+  </ul>
+  <p>Learn more: <a href="https://policies.google.com/technologies/partner-sites">How Google uses information from sites
+    or apps that use its services</a>.</p>
+
+  <h2>4. Permissions</h2>
+  <ul>
+    <li><strong>Notifications</strong>: show download progress.</li>
+    <li><strong>Storage / All files access</strong> (optional): save downloads on older Android versions and let the Junk
+      Cleaner scan your phone.</li>
+    <li><strong>Photo picker</strong>: only the photos and videos you pick are imported into Private. After importing,
+      Android asks you before the originals are deleted.</li>
+  </ul>
+
+  <h2>5. Children</h2>
+  <p>VDM is not directed at children under 13.</p>
+
+  <h2>6. Your content</h2>
+  <p>Download only content you own or have permission to download. YouTube downloads are not supported.</p>
+
+  <h2>7. Contact</h2>
+  <p>Questions about this policy: use <em>Settings → Feedback</em> in the app, or visit
+    <a href="https://brunosamky1.github.io">brunosamky1.github.io</a>.</p>
+</main>
+</body>
+</html>

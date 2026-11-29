@@ -66,7 +66,7 @@ object LaterPicker {
             .setTitle("Start downloads on time")
             .setMessage(
                 "So scheduled downloads can start by themselves at night while the phone is idle, " +
-                    "allow VidSaver to run in the background.\n\nIf you don't, VidSaver shows a notification " +
+                    "allow VDM to run in the background.\n\nIf you don't, VDM shows a notification " +
                     "when the time comes and you tap it to start."
             )
             .setPositiveButton("Allow") { _, _ ->

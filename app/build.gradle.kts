@@ -13,8 +13,8 @@ android {
         applicationId = "com.swiftload.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.2.0"
+        versionCode = 7
+        versionName = "3.0.0"
     }
 
     // One APK per phone CPU type keeps the file small (yt-dlp + Python + FFmpeg are bundled).
@@ -80,6 +80,15 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 
+    // Private vault: fingerprint unlock, auto-lock when the app goes to the background, password-protected backup .zip
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
+
+    // Ads: Google AdMob + UMP consent (all ad IDs are in AdsManager.kt)
+    implementation("com.google.android.gms:play-services-ads:23.6.0")
+    implementation("com.google.android.ump:user-messaging-platform:3.0.0")
+
     // Tabs are fragments inside one MainActivity
     implementation("androidx.fragment:fragment-ktx:1.8.5")
 
@@ -88,7 +97,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
 
-    // yt-dlp engine (YouTube, TikTok, Instagram, Facebook, X, 1000+ sites) + FFmpeg for MP3/merging
+    // yt-dlp engine (TikTok, Instagram, Facebook, X, 1000+ sites; YouTube extractors switched off) + FFmpeg
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroid")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$youtubedlAndroid")
 }
