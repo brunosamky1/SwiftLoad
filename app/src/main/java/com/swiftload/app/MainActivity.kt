@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
         if (intent?.getBooleanExtra(EXTRA_OPEN_PLAY, false) == true) bottomNav.selectedItemId = R.id.nav_play
         updateSecure(bottomNav.selectedItemId)
         showApkHelp(intent)
+        handleShortcut(intent)
 
         askPermissions()
         offerFolderMove()
@@ -82,6 +83,19 @@ class MainActivity : AppCompatActivity() {
     private fun updateSecure(tabId: Int) {
         if (tabId == R.id.nav_private) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** Long-press shortcuts (res/xml/shortcuts.xml): Download video / Private Vault / My downloads. */
+    private var pendingPaste = false
+
+    private fun handleShortcut(i: Intent?) {
+        val which = i?.getStringExtra(EXTRA_SHORTCUT) ?: return
+        i.removeExtra(EXTRA_SHORTCUT)
+        when (which) {
+            "paste" -> { bottomNav.selectedItemId = R.id.nav_download; pendingPaste = true } // pasted when the window has focus
+            "vault" -> bottomNav.selectedItemId = R.id.nav_private  // locked -> PIN screen
+            "downloads" -> bottomNav.selectedItemId = R.id.nav_play
+        }
     }
 
     private fun showApkHelp(i: Intent?) {
@@ -130,6 +144,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_PLAY, false)) bottomNav.selectedItemId = R.id.nav_play
         showApkHelp(intent)
+        handleShortcut(intent)
     }
 
     private fun newFragment(id: Int): Fragment = when (id) {
@@ -164,6 +179,13 @@ class MainActivity : AppCompatActivity() {
     /** IDM-like: if you copied a link, the app offers to download it as soon as you open it. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && pendingPaste) {
+            // Android lets apps read the clipboard only while they have focus
+            pendingPaste = false
+            (supportFragmentManager.findFragmentByTag("download") as? DownloadFragment)?.pasteClipboard()
+            clipboardText()?.let { Detector.extractUrl(it) }?.let { Settings.setLastClipboard(this, it) } // no extra "copied link" bar
+            return
+        }
         if (!hasFocus || isPrivateTabShown()) return
         val clip = clipboardText() ?: return
         val url = Detector.extractUrl(clip)?.takeIf { clip.contains("://") && !Blocklist.isBlocked(it) } ?: return
@@ -185,6 +207,8 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OPEN_PLAY = "open_play"
         /** From the "Download complete" notification of an APK / XAPK: show the install help sheet. */
         const val EXTRA_APK_ID = "apk_id"
+        /** Set by the static app shortcuts: "paste", "vault" or "downloads". */
+        const val EXTRA_SHORTCUT = "shortcut"
 
         /** Re-uses the same detect → download pop-up as the Share menu. */
         fun openShareFlow(context: android.content.Context, url: String) {

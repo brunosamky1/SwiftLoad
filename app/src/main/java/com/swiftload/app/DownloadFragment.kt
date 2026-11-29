@@ -109,6 +109,18 @@ class DownloadFragment : Fragment(R.layout.fragment_download) {
         }
     }
 
+    /** "Download video" shortcut: the copied link goes into the link box, ready for "Download". */
+    fun pasteClipboard() {
+        if (!::input.isInitialized) return
+        val text = (activity as? MainActivity)?.clipboardText()
+        val link = text?.let { Detector.extractUrl(it) }
+        when {
+            link == null -> { input.requestFocus(); toast("Copy a video link first, then paste it here") }
+            Blocklist.isBlocked(link) -> toast(Blocklist.MESSAGE)
+            else -> { input.setText(link); input.setSelection(link.length); toast("Link pasted — tap Download") }
+        }
+    }
+
     private val DOMAIN_LIKE = Regex("""^[\w-]+(\.[\w-]+)+(/\S*)?$""")
 
     private fun submit() {

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static app shortcuts: long-press the launcher icon, also found by the phone's search -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_download"
+        android:shortcutId="download_video"
+        android:shortcutLongLabel="@string/shortcut_download_long"
+        android:shortcutShortLabel="@string/shortcut_download_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.swiftload.app.MainActivity"
+            android:targetPackage="com.swiftload.app">
+            <extra android:name="shortcut" android:value="paste" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_vault"
+        android:shortcutId="private_vault"
+        android:shortcutLongLabel="@string/shortcut_vault_long"
+        android:shortcutShortLabel="@string/shortcut_vault_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.swiftload.app.MainActivity"
+            android:targetPackage="com.swiftload.app">
+            <extra android:name="shortcut" android:value="vault" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/shortcut_library"
+        android:shortcutId="my_downloads"
+        android:shortcutLongLabel="@string/shortcut_library_long"
+        android:shortcutShortLabel="@string/shortcut_library_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.swiftload.app.MainActivity"
+            android:targetPackage="com.swiftload.app">
+            <extra android:name="shortcut" android:value="downloads" />
+        </intent>
+    </shortcut>
+</shortcuts>

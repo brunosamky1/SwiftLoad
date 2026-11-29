@@ -1,6 +1,14 @@
 <resources>
     <string name="app_name">VDM</string>
     <string name="app_full_title">VDM – Fast Video Downloader</string>
+    <!-- Name under the launcher icon (and in the phone's app list). Play Store / About use app_full_title. -->
+    <string name="launcher_name">VDM Downloader</string>
+    <string name="shortcut_download_short">Download video</string>
+    <string name="shortcut_download_long">Paste a link and download a video</string>
+    <string name="shortcut_vault_short">Private Vault</string>
+    <string name="shortcut_vault_long">Open the Private Vault</string>
+    <string name="shortcut_library_short">My downloads</string>
+    <string name="shortcut_library_long">Open my downloads</string>
     <string name="share_label">Download with VDM</string>
     <string name="url_hint">Paste a link or search the web</string>
     <string name="paste">Paste</string>
